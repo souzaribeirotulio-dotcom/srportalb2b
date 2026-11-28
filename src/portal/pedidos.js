@@ -1,5 +1,6 @@
 /* Meus Pedidos no layout original: GET pedidos (paginado) e GET pedidos/{id}
-   ao abrir "Ver itens". A situação vem do G360. Sem número = aguardando aprovação. */
+   ao abrir "Ver itens". A situação vem do G360. Sem número = aguardando aprovação.
+   Embaixo, o andamento da entrega vindo do SR Expedição (NF, saiu, entregue e quem recebeu). */
 import { nomeDoItem } from '../catalogo/exibicao.js';
 import { listarPedidos, consultarPedido } from '../api/g360.js';
 import { sessao } from '../estado/sessao.js';
@@ -7,6 +8,28 @@ import { dinheiro, quantidade, dataBr } from '../ui/formato.js';
 import { mostrarMensagemErro } from '../ui/mensagem.js';
 import { $, esc } from './comum.js';
 import { comprarDeNovo } from './lista.js';
+import { andamentoDosPedidos } from '../api/entregas.js';
+
+/* Andamento da entrega (SR Expedição): aparece embaixo de cada pedido quando a expedição já vinculou a NF. */
+const ICONE = { entregue: '✅', retirado: '✅', em_rota: '🚚', nao_entregue: '⚠️', nova_tentativa: '🔁', aguardando_saida: '📦', aguardando_retirada: '📦', nota_emitida: '🧾' };
+const horaDe = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }).replace(',', ' às'); };
+function htmlAndamento(a) {
+  let det = '';
+  if (a.etapa === 'entregue' || a.etapa === 'retirado') {
+    const q = a.quando ? horaDe(a.quando) : '';
+    det = `${q ? ` em ${esc(q)}` : ''}${a.recebedor ? ` · ${a.etapa === 'retirado' ? 'retirado' : 'recebido'} por ${esc(a.recebedor)}` : ''}`;
+  } else if (a.etapa === 'em_rota') det = a.hora ? ` às ${esc(a.hora)}` : '';
+  else if (a.etapa === 'nao_entregue') det = a.nova_data ? ` · nova tentativa em ${esc(dataBr(a.nova_data))}` : '';
+  else if ((a.etapa === 'nova_tentativa' || a.etapa === 'aguardando_saida') && a.data) det = ` · previsto para ${esc(dataBr(a.data))}`;
+  return `<div class="m ent-and ent-${esc(a.etapa)}">${ICONE[a.etapa] || '📦'} <b>${esc(a.titulo)}</b>${det}${a.nf ? ` · NF ${esc(a.nf)}` : ''}</div>`;
+}
+async function mostrarAndamento(painel, ids) {
+  const and = await andamentoDosPedidos(sessao.token, ids);
+  for (const [id, a] of Object.entries(and)) {
+    const alvo = painel.querySelector(`.ped[data-id="${Number(id)}"] > div:first-child`);
+    if (alvo && a && a.titulo) { alvo.querySelector('.ent-and')?.remove(); alvo.insertAdjacentHTML('beforeend', htmlAndamento(a)); }
+  }
+}
 
 const LIMITE = 20;
 let pagina = 1;
@@ -34,6 +57,7 @@ export async function desenharPedidos(ctx, abrirId = null) {
       + (paginas > 1 ? `<div class="ped" style="grid-template-columns:1fr;justify-items:center"><div class="row" style="display:flex;gap:10px;align-items:center">
           <button type="button" class="tool" id="pAnt" ${pagina <= 1 ? 'disabled' : ''}>‹ Anterior</button><span style="color:var(--tx2);font-size:13px">Página ${pagina} de ${paginas}</span>
           <button type="button" class="tool" id="pProx" ${pagina >= paginas ? 'disabled' : ''}>Próxima ›</button></div></div>` : '');
+    mostrarAndamento(painel, dados.map((p) => p.id)); // não espera: aparece quando chegar
     $('pAnt')?.addEventListener('click', () => { pagina -= 1; desenharPedidos(ctx); });
     $('pProx')?.addEventListener('click', () => { pagina += 1; desenharPedidos(ctx); });
     painel.querySelectorAll('.ped[data-id] details').forEach((d) => {

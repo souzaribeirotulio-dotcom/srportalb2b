@@ -18,6 +18,7 @@
    - {"acao":"evento","tipo":"negociacao"} → negociações abertas dos últimos 30 min ainda não avisadas.
    - {"acao":"evento","tipo":"pedido","pedido_id":N,"token":<comprador>} → confere o pedido com
      GET pedidos/{id} usando o token do próprio comprador; cada pedido é avisado uma vez só.
+     O pedido também vai para o SR Expedição (SR Central, função portal-pedidos).
      Se o pedido gerou comissão para um executivo de contas, o executivo também recebe
      "Você vendeu!" (cliente, valor e comissão lidos do banco; cada comissão avisa uma vez só).
 
@@ -41,6 +42,8 @@ const chaveAdmin = JSON.parse(obrigatoria("SUPABASE_SECRET_KEYS")).default as st
 const admin = createClient(obrigatoria("SUPABASE_URL"), chaveAdmin, { auth: { persistSession: false, autoRefreshToken: false } });
 const CONTATO = "mailto:contato@souzaribeiro.net";
 const JANELA_MS = 30 * 60_000;
+// Função da SR Central que recebe os pedidos para o SR Expedição (endereço público; ela confere o token no G360).
+const SR_EXPEDICAO_URL = "https://cvhcgihumdvytjvbkxvt.supabase.co/functions/v1/portal-pedidos";
 
 let chaves: { publica: string; privada: string } | null = null;
 async function obterChaves() {
@@ -322,14 +325,20 @@ Deno.serve(async (req) => {
         if (!p || (Number.isFinite(quando) && Date.now() - quando > 6 * 3600_000)) return responder(200, { avisados: 0 }); // pedido antigo: não avisa
         // Executivo do cliente (se houver comissão): em paralelo ao aviso dos gestores; falha aqui não atrapalha o resto.
         const exec = Number.isSafeInteger(c?.codigo) ? avisarExecutivo(id, c.codigo).catch((e) => { console.error("push-g360 executivo", (e as Error)?.message ?? "erro"); return 0; }) : Promise.resolve(0);
-        if (!(await marcar("pedido", String(id)))) { await exec; return responder(200, { avisados: 0 }); }
+        // SR Expedição (SR Central): o pedido entra na lista "Pedidos do portal". Falha aqui não atrapalha o aviso;
+        // se falhar, o Meus Pedidos do cliente registra de novo quando ele abrir.
+        const expedicao = fetch(SR_EXPEDICAO_URL, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ acao: "registrar", token, pedido_id: id }), signal: AbortSignal.timeout(15000),
+        }).then((r) => r.body?.cancel()).catch(() => { console.error("push-g360 expedicao", "falhou"); });
+        if (!(await marcar("pedido", String(id)))) { await Promise.all([exec, expedicao]); return responder(200, { avisados: 0 }); }
         const lista = await aparelhosDosGestores();
         if (lista.length) await enviar(lista, "painel_push_inscricoes", {
           titulo: "🛒 Novo pedido pelo portal",
           texto: `${curto(c?.fantasia || c?.nome || "Cliente")} — ${dinheiro(p.total)}${p.numero ? ` · nº ${p.numero}` : " · aguardando aprovação"}`,
           url: "/painel", tag: `ped-${id}`,
         });
-        await exec;
+        await Promise.all([exec, expedicao]);
         return responder(200, { avisados: 1 });
       }
       return responder(400, { mensagem: "Tipo desconhecido." });
