@@ -74,7 +74,7 @@ function montarConsulta(consulta) {
  * Falha → lança ErroApi (envelope de erro, falha de rede ou tempo esgotado).
  * Não registra token, senha nem corpo em log.
  */
-export async function requisitar(metodo, modelo, { parametros, consulta, token = null, corpo, cabecalhos = {}, binario = false, semGanchos = false, cacheModo = 'no-store', semAtividade = false } = {}) {
+export async function requisitar(metodo, modelo, { parametros, consulta, token = null, corpo, cabecalhos = {}, binario = false, semGanchos = false, cacheModo = 'no-store', semAtividade = false, tempoMs = TEMPO_LIMITE_MS } = {}) {
   const operacao = `${metodo} ${modelo}`;
   const escopo = !token ? 'publico' : (modelo.startsWith('operadores/') ? 'operador' : 'comprador');
   const avisarAtividade = () => {
@@ -91,7 +91,7 @@ export async function requisitar(metodo, modelo, { parametros, consulta, token =
 
   const url = `${BASE_URL}/b2b/v1/lojas/${LOJA}/${montarCaminho(modelo, parametros)}${montarConsulta(consulta)}`;
   const controle = new AbortController();
-  const relogio = setTimeout(() => controle.abort(), TEMPO_LIMITE_MS);
+  const relogio = setTimeout(() => controle.abort(), tempoMs);
   let resp;
   try {
     resp = await fetch(url, {
@@ -191,8 +191,8 @@ export async function apresentarLoja() {
 }
 
 /** GET me — consultarComprador (exige o token do comprador). */
-export async function consultarComprador(token) {
-  const r = await requisitar('GET', 'me', { token });
+export async function consultarComprador(token, { tempoMs } = {}) {
+  const r = await requisitar('GET', 'me', { token, ...(tempoMs ? { tempoMs } : {}) });
   return r.dados;
 }
 

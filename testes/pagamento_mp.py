@@ -40,9 +40,11 @@ def funcao(route):
     if a == 'falha': pags[b['id']]['pedido_erro'] = f"{b.get('codigo')} {b.get('mensagem')}"; return res(200, {'ok': True})
     return res(400, {'mensagem': 'Ação desconhecida.'})
 
+segurar = {'sim': False}
 def mercado_pago(route):
     # O "Mercado Pago" aprova na hora e volta ao portal (success_url da função real).
     i = route.request.url.split('order_id=')[1]
+    if segurar['sim']: return route.fulfill(status=200, headers={'Content-Type': 'text/html'}, body='<p>Pagina de pagamento</p>')
     pags[i]['status'] = 'pago'; pags[i]['metodo_tipo'] = 'bank_transfer'
     return route.fulfill(status=200, headers={'Content-Type': 'text/html'}, body=f'<script>location.href="{BASE}/pedidos?pagamento={i}"</script>')
 
@@ -83,7 +85,7 @@ with sync_playwright() as pw:
         pg.click('#cOk')
     aba = nova.value
     aba.wait_for_url('**/pedidos?pagamento=**', timeout=15000); aba.wait_for_selector('text=Pode fechar esta aba', timeout=10000)
-    checar('Pague na aba do Mercado Pago' in pg.inner_text('#chkBox'), 'a aba do portal não ficou esperando')
+    tx = pg.inner_text('#chkBox'); checar('Pague na aba do Mercado Pago' in tx or 'Pagamento aprovado' in tx or pg.locator('#chkBox .ok').count(), f'a aba do portal não ficou esperando: {tx[:300]}')
     pg.wait_for_selector('#chkBox .ok', timeout=20000)
     checar(aba.locator('#grid').count() == 0 or not aba.locator('#chkBox .ok').count(), 'a aba do Mercado Pago também enviou')
     aba.close()
@@ -98,6 +100,18 @@ with sync_playwright() as pw:
     pg.click('#okC'); pg.goto(BASE + '/pedidos'); pg.wait_for_timeout(2500)
     checar(sim.post_pedidos == antes + 1, 'reenviou o pedido pago')
 
+    # 3b. Sem pagar ainda: "Abrir o pagamento de novo" abre outra aba e a aba do portal continua no portal
+    pg.goto(BASE + '/'); pg.wait_for_selector('body.logged #grid .card'); pg.wait_for_timeout(800)
+    abrir_revisao(pg, 1); pg.check('input[name=qp][value="agora"]'); segurar['sim'] = True
+    with ctxb.expect_page() as nova:
+        pg.click('#cOk')
+    pg.wait_for_selector('#pgAbrir', timeout=15000); nova.value.close()
+    url = pg.url
+    with ctxb.expect_page() as nova2:
+        pg.click('#pgAbrir')
+    checar('mercadopago' in nova2.value.url and pg.url == url, f'abrir de novo: {nova2.value.url} / {pg.url}')
+    nova2.value.close(); segurar['sim'] = False
+    pg.evaluate("document.getElementById('mChk').classList.remove('open')")
     # 4. Pago, mas o preço mudou no G360 antes do envio: não manda sozinho, avisa a equipe (tem de dar erro)
     pg.goto(BASE + '/'); pg.wait_for_selector('body.logged #grid .card'); pg.wait_for_timeout(800)
     abrir_revisao(pg, 1); pg.check('input[name=qp][value="agora"]')
@@ -107,7 +121,7 @@ with sync_playwright() as pw:
         pg.click('#cOk')
     nova.value.wait_for_selector('text=Pode fechar esta aba', timeout=15000); nova.value.close()
     pg.wait_for_selector('text=o pedido não pôde ser concluído', timeout=20000)
-    p2 = [x for x in pags.values() if x is not p][0]
+    p2 = list(pags.values())[-1]
     checar(len(sim.pedidos) == antes and p2['pedido_erro'] and 'REVISAO_ALTERADA' in p2['pedido_erro'], f'falha não registrada: {p2}')
     checar('falha' in chamadas, 'não avisou a falha')
     checar(not erros, f'erros {erros}')

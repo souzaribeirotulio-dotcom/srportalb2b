@@ -410,7 +410,7 @@ async function acompanhar(p) {
   caixaPagamento(`<div class="rv-aviso"><b>Ainda não recebemos a confirmação do pagamento.</b> Se você pagou com Pix, pode levar alguns instantes. Assim que for aprovado, o pedido é enviado: se fechar o portal, ele é enviado na próxima vez que você entrar.</div>
     <div class="act">${p.checkout_url ? '<button type="button" class="btn sec" id="pgAbrir">Abrir o pagamento</button>' : ''}<button type="button" class="btn pri" id="pgDeNovo">Conferir de novo</button></div>`);
   $('pgDeNovo').onclick = () => acompanhar(p);
-  if ($('pgAbrir')) $('pgAbrir').onclick = () => location.assign(p.checkout_url);
+  if ($('pgAbrir')) $('pgAbrir').onclick = () => { if (abrirEmAbaNova(p.checkout_url)) esperarOutraAba(p); };
 }
 
 async function concluirPago(p) {
@@ -451,6 +451,14 @@ async function concluirPago(p) {
    Esta aba fica conferindo o pagamento; quando o Mercado Pago aprova, o pedido segue aqui mesmo.
    A aba do Mercado Pago, ao voltar para o portal, vê que esta aba está esperando e só mostra "pode fechar". */
 const chaveEspera = (id) => `g360:pagamento-aba:${id}`;
+/** Abre o link do Mercado Pago numa aba nova (com "noopener" o navegador devolve null e parecia bloqueado).
+ *  Sem aba (bloqueador de janelas), abre nesta mesma. Devolve true quando abriu a aba nova. */
+function abrirEmAbaNova(url) {
+  let w = null;
+  try { w = window.open(url, '_blank'); if (w) w.opener = null; } catch { w = null; }
+  if (!w) { location.assign(url); return false; }
+  return true;
+}
 export function abaEsperandoPagamento(id) {
   try { return Date.now() - Number(localStorage.getItem(chaveEspera(id)) || 0) < 12000; } catch { return false; }
 }
@@ -465,7 +473,7 @@ function esperarOutraAba(p) {
   caixaPagamento(`<div class="rv-aviso"><b>Pague na aba do Mercado Pago que abriu</b> (${esc(dinheiro(p.valor))}). Assim que o pagamento for aprovado, o seu pedido é enviado aqui, sem você precisar fazer mais nada.</div>
     <div class="rv-aviso" id="pgEstado">Aguardando o pagamento…</div>
     <div class="act"><button type="button" class="btn sec" id="pgAbrir">Abrir o pagamento de novo</button><button type="button" class="btn pri" id="pgDeNovo">Já paguei, conferir</button></div>`);
-  $('pgAbrir').onclick = () => { const w = window.open(p.checkout_url, '_blank', 'noopener'); if (!w) location.assign(p.checkout_url); };
+  $('pgAbrir').onclick = () => abrirEmAbaNova(p.checkout_url);
   const fim = Date.now() + 31 * 60_000;
   let rodando = false;
   conferir = async () => {

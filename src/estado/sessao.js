@@ -63,6 +63,8 @@ export const sessao = {
   get loja() { return estado.loja; },
   get supabaseOk() { return estado.supabaseOk; },
   get continuarConectado() { return estado.longa; },
+  /** O login guardado não pôde ser conferido (sem resposta da API): a pessoa não saiu, é só tentar de novo. */
+  get falhaRestaurar() { return !estado.token && estado.falhaRestaurar === true && !!tokenGuardado(); },
 };
 
 function limparEstado() {
@@ -220,9 +222,18 @@ export async function restaurarSessao() {
   const g = tokenGuardado();
   if (!g || estado.token) return false;
   const t = g.token;
-  let d;
-  try { d = await consultarComprador(t); }
-  catch (e) { if (e instanceof ErroApi && e.status === 401) guardarToken(null); return false; }
+  let d = null;
+  estado.falhaRestaurar = false;
+  // F5: a API às vezes demora ou falha uma vez. Antes, qualquer falha deixava a pessoa como se tivesse saído.
+  // Agora tenta até 3 vezes (10 s cada, com pausa curta); só o 401 apaga o login guardado.
+  for (let tentativa = 1; tentativa <= 3 && !d; tentativa++) {
+    try { d = await consultarComprador(t, { tempoMs: 10000 }); }
+    catch (e) {
+      if (e instanceof ErroApi && e.status === 401) { guardarToken(null); return false; }
+      if (tentativa === 3) { estado.falhaRestaurar = true; return false; }
+      await new Promise((ok) => setTimeout(ok, 1200 * tentativa));
+    }
+  }
   estado.token = t;
   estado.longa = g.persistente;
   estado.comprador = d.comprador;

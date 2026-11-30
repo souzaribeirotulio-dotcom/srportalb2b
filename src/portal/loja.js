@@ -172,7 +172,9 @@ function desenharTopo() {
   const avisos = [];
   if (c?.compra_bloqueada) avisos.push('<div class="rv-aviso bad"><b>Compras bloqueadas.</b> Você pode consultar o catálogo, mas não pode enviar pedidos agora. Fale com o seu vendedor da Souza Ribeiro.</div>');
   if (c && !sessao.supabaseOk && !vinculoEmAndamento()) avisos.push('<div class="rv-aviso">A Minha Lista está indisponível no momento. O resto do portal funciona normalmente.</div>');
+  if (!c && sessao.falhaRestaurar) avisos.push('<div class="rv-aviso bad"><b>Não conseguimos confirmar o seu login agora.</b> O servidor demorou a responder; você continua conectado. <button type="button" class="link-aviso" id="avRestaurar">Tentar de novo</button></div>');
   $('g360Avisos').innerHTML = avisos.join('');
+  $('avRestaurar')?.addEventListener('click', () => location.reload());
 }
 
 /** Topo do layout original sem tela de compra (usado pelo painel do administrador). */
