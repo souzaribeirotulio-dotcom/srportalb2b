@@ -34,7 +34,7 @@ async function resumo(t: string): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t))), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-type Operador = { ate: number; codigo: number; vendedores: string[]; codigos: number[] };
+type Operador = { ate: number; codigo: number; vendedores: string[]; codigos: number[]; carteira: { codigo: number; nome: string }[] };
 const operadores = new Map<string, Operador>();
 const normal = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
 /** Operador do token (GET operadores/me): o código e os vendedores da carteira dele no G360.
@@ -52,7 +52,10 @@ async function operador(token: string): Promise<Operador | null> {
   if (!Number.isSafeInteger(d?.operador?.codigo)) throw new Error("me sem operador");
   const vendedores = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { nome?: unknown }) => normal(String(v?.nome ?? ""))).filter(Boolean);
   const codigos = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { codigo?: unknown }) => Number(v?.codigo)).filter((n: number) => Number.isSafeInteger(n) && n > 0);
-  const v = { ate: Date.now() + CONFERENCIA_MS, codigo: d.operador.codigo as number, vendedores, codigos };
+  const carteira = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : [])
+    .map((x: { codigo?: unknown; nome?: unknown }) => ({ codigo: Number(x?.codigo), nome: String(x?.nome ?? "").trim().slice(0, 80) }))
+    .filter((x: { codigo: number }) => Number.isSafeInteger(x.codigo) && x.codigo > 0);
+  const v = { ate: Date.now() + CONFERENCIA_MS, codigo: d.operador.codigo as number, vendedores, codigos, carteira };
   operadores.set(h, v);
   if (operadores.size > 500) for (const [k, x] of operadores) if (x.ate < Date.now()) operadores.delete(k);
   return v;
@@ -62,31 +65,37 @@ async function operador(token: string): Promise<Operador | null> {
    - ver a carteira e os preços de um cliente: aba Clientes ("cli"); quem não é administrador do painel
      ("permissoes") só vê os clientes cujo vendedor do cadastro no G360 é um dos vendedores ligados a ele
      (GET operadores/me -> carteira.vendedores; vendedor do cliente em portal_cliente_vendedor);
+   - "Sou o vendedor deste cliente": o vendedor se marca nos clientes SEM vendedor (pre_assumir); trocar o
+     vendedor de um cliente que já tem um é só do administrador (pre_vendedor_definir). Fica no histórico;
    - importar o lote, mudar a configuração e congelar o lote no G360: só o administrador do painel;
    - atualizar um congelado: Preços congelados ("cong"); margem dos congelados: Margens ("mrg") ou "cong". */
-const SO_ADMIN = new Set(["pre_config_salvar", "pre_importar_clientes", "pre_importar_itens", "pre_congelados_pendentes", "pre_congelados_produtos", "pre_congelados_marcar"]);
+const SO_ADMIN = new Set(["pre_vendedor_definir", "pre_config_salvar", "pre_importar_clientes", "pre_importar_itens", "pre_congelados_pendentes", "pre_congelados_produtos", "pre_congelados_marcar"]);
 const PRECISA: Record<string, string[]> = {
-  pre_config_ler: ["cli"], pre_listar: ["cli"], pre_congelados_cliente: ["cli", "cong"],
+  pre_config_ler: ["cli"], pre_listar: ["cli"], pre_assumir: ["cli", "visita"], pre_preparar: ["cli", "visita"], pre_congelados_cliente: ["cli", "cong"],
   pre_congelado_atualizar: ["cong", "visita"], pre_congelados_gravados: ["mrg", "cong"],
 };
 
-/** Vendedor do cadastro no G360 de cada cliente (portal_cliente_vendedor, copiado do relatório Carteira do G360).
- *  Cliente fora da tabela = sem vendedor no cadastro. */
-async function vendedorNoG360(codigos: number[]): Promise<Map<number, number>> {
-  const m = new Map<number, number>();
+/** Vendedor de cada cliente no portal (portal_cliente_vendedor): começou com o do cadastro no G360 e o
+ *  vendedor se marca nos que estão sem. Cliente fora da tabela (ou com 0) = sem vendedor. */
+async function vendedoresDosClientes(codigos: number[]): Promise<Map<number, { codigo: number; nome: string | null }>> {
+  const m = new Map<number, { codigo: number; nome: string | null }>();
   const cods = [...new Set(codigos.filter((c) => Number.isSafeInteger(c) && c > 0))];
   for (let i = 0; i < cods.length; i += 300) {
-    const { data, error } = await admin.from("portal_cliente_vendedor").select("comprador_codigo, vendedor_codigo").eq("loja", loja).in("comprador_codigo", cods.slice(i, i + 300));
+    const { data, error } = await admin.from("portal_cliente_vendedor").select("comprador_codigo, vendedor_codigo, vendedor_nome").eq("loja", loja).in("comprador_codigo", cods.slice(i, i + 300));
     if (error) throw error;
-    for (const r of data ?? []) m.set(Number(r.comprador_codigo), Number(r.vendedor_codigo));
+    for (const r of data ?? []) m.set(Number(r.comprador_codigo), { codigo: Number(r.vendedor_codigo), nome: r.vendedor_nome ?? null });
   }
   return m;
+}
+async function vendedorNoG360(codigos: number[]): Promise<Map<number, number>> {
+  const m = await vendedoresDosClientes(codigos);
+  return new Map([...m].map(([k, v]) => [k, v.codigo]));
 }
 
 
 const texto = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
-async function executar(acao: string, d: Record<string, unknown>, op: Operador, admin_: boolean): Promise<[number, unknown]> {
+async function executar(acao: string, d: Record<string, unknown>, op: Operador, admin_: boolean, token: string): Promise<[number, unknown]> {
   if (acao === "pre_config_ler") {
     const { data, error } = await admin.from("portal_config").select("pre_conferir_contato").eq("loja", loja).maybeSingle();
     if (error) throw error;
@@ -163,14 +172,70 @@ async function executar(acao: string, d: Record<string, unknown>, op: Operador, 
     const { data: peds } = await admin.from("portal_eventos").select("comprador_codigo, valor").eq("loja", loja).eq("tipo", "pedido").limit(20000);
     const porCod = new Map<number, { pedidos: number; valor: number }>();
     for (const p of peds ?? []) { const c = Number(p.comprador_codigo); const r = porCod.get(c) ?? { pedidos: 0, valor: 0 }; r.pedidos++; r.valor = Math.round((r.valor + Number(p.valor || 0)) * 100) / 100; porCod.set(c, r); }
-    let visiveis = linhas;
-    if (!admin_) {
-      const vend = await vendedorNoG360(linhas.map((l) => Number(l.comprador_codigo)));
-      visiveis = linhas.filter((l) => op.codigos.includes(vend.get(Number(l.comprador_codigo)) ?? 0));
+    const vend = await vendedoresDosClientes(linhas.map((l) => Number(l.comprador_codigo)));
+    const vendDe = (l: Record<string, unknown>) => vend.get(Number(l.comprador_codigo)) ?? { codigo: 0, nome: null };
+    const comVendedor = (l: Record<string, unknown>) => { const v = vendDe(l); return { ...l, vendedor_codigo: v.codigo || null, vendedor_nome: v.codigo ? v.nome : null }; };
+    const completa = (l: Record<string, unknown>) => ({ ...comVendedor(l), tipo: String(l.documento ?? "").length === 11 ? "CPF" : "CNPJ", ...(porCod.get(Number(l.comprador_codigo)) ?? { pedidos: 0, valor: 0 }) });
+    if (admin_) return [200, { dados: linhas.map(completa), recorte: null }];
+    // Vendedor: os clientes dele, completos; os sem vendedor só com o que precisa para achar e assumir.
+    const meus = linhas.filter((l) => op.codigos.includes(vendDe(l).codigo));
+    const sem = linhas.filter((l) => !vendDe(l).codigo).map((l) => ({ comprador_codigo: l.comprador_codigo, nome: l.nome, cidade: l.cidade ?? null, documento: l.documento, curva: l.curva ?? null }));
+    return [200, { dados: meus.map(completa), sem_vendedor: sem, recorte: { vendedores: op.vendedores, carteira: op.carteira, total: linhas.length } }];
+  }
+  if (acao === "pre_assumir") {
+    // "Sou o vendedor deste cliente": só cliente da carteira do portal que ainda está sem vendedor.
+    const comprador = Number(d.comprador);
+    if (!Number.isSafeInteger(comprador) || comprador <= 0) return [400, { mensagem: "Cliente inválido." }];
+    if (!op.carteira.length) return [409, { mensagem: "Seu usuário não está ligado a nenhum vendedor no G360. Peça ao administrador para ligar o seu usuário ao seu vendedor no G360." }];
+    const escolhido = d.vendedor === undefined || d.vendedor === null ? (op.carteira.length === 1 ? op.carteira[0].codigo : 0) : Number(d.vendedor);
+    const v = op.carteira.find((x) => x.codigo === escolhido);
+    if (!v) return [400, { mensagem: "Escolha qual dos seus vendedores fica com o cliente." }];
+    const { data: cli, error: e0 } = await admin.from("portal_pre_cadastro").select("comprador_codigo").eq("loja", loja).eq("comprador_codigo", comprador).maybeSingle();
+    if (e0) throw e0;
+    if (!cli) return [404, { mensagem: "Este cliente não está na carteira do portal." }];
+    const { data: r, error } = await admin.rpc("portal_assumir_cliente", { p_loja: loja, p_comprador: comprador, p_vendedor: v.codigo, p_nome: v.nome, p_por: op.codigo, p_como: "assumiu" });
+    if (error) throw error;
+    if (r === "outro") return [409, { mensagem: "Este cliente já tem vendedor. Para trocar, fale com o administrador do painel." }];
+    return [200, { ok: true, vendedor: v }];
+  }
+  if (acao === "pre_vendedor_definir") {
+    // Administrador escolhe, troca ou tira o vendedor de um cliente (vendedor 0 = sem vendedor).
+    const comprador = Number(d.comprador); const vendedor = Number(d.vendedor);
+    if (!Number.isSafeInteger(comprador) || comprador <= 0 || !Number.isSafeInteger(vendedor) || vendedor < 0) return [400, { mensagem: "Dados inválidos." }];
+    const nome = vendedor ? texto(d.vendedor_nome, 80) || null : null;
+    const { data: antes } = await admin.from("portal_cliente_vendedor").select("vendedor_codigo").eq("loja", loja).eq("comprador_codigo", comprador).maybeSingle();
+    const { error } = await admin.from("portal_cliente_vendedor").upsert({ loja, comprador_codigo: comprador, vendedor_codigo: vendedor, vendedor_nome: nome, origem: "portal", marcado_por: op.codigo, atualizado_em: new Date().toISOString() }, { onConflict: "loja,comprador_codigo" });
+    if (error) throw error;
+    await admin.from("portal_cliente_vendedor_hist").insert({ loja, comprador_codigo: comprador, de_vendedor: antes?.vendedor_codigo ?? null, para_vendedor: vendedor, por_operador: op.codigo, como: "administrador" });
+    return [200, { ok: true }];
+  }
+  if (acao === "pre_preparar") {
+    // Preparar cliente: põe o cliente na carteira do portal (ele cria a senha sozinho em "Ainda não tenho senha")
+    // e, se ainda não tem vendedor, fica com o vendedor que preparou. A ficha vem do G360 com o token do operador.
+    const comprador = Number(d.comprador);
+    if (!Number.isSafeInteger(comprador) || comprador <= 0) return [400, { mensagem: "Cliente inválido." }];
+    const r = await fetch(`${api.href.replace(/\/$/, "")}/b2b/v1/lojas/${loja}/operadores/clientes/${comprador}`, {
+      headers: { Authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(15_000),
+    });
+    if (r.status === 401) return [401, { mensagem: "Sua sessão do painel terminou. Entre novamente." }];
+    if (!r.ok) { await r.body?.cancel(); return [409, { mensagem: "Não foi possível abrir a ficha deste cliente no G360. Tente de novo." }]; }
+    const f = (await r.json())?.dados ?? {};
+    const documento = String(f.documento ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!/^[A-Z0-9]{11,14}$/.test(documento)) return [409, { mensagem: "A ficha do G360 está sem CNPJ/CPF válido." }];
+    const { data: ja, error: e0 } = await admin.from("portal_pre_cadastro").select("comprador_codigo").eq("loja", loja).eq("comprador_codigo", comprador).maybeSingle();
+    if (e0) throw e0;
+    if (!ja) {
+      const { error } = await admin.from("portal_pre_cadastro").insert({ loja, comprador_codigo: comprador, documento, lote: "preparar_cliente",
+        nome: texto(String(f.fantasia || f.nome || ""), 120) || `Cliente ${comprador}`, cidade: texto(String(f.endereco?.cidade?.nome ?? ""), 60) || null,
+        bairro: texto(String(f.endereco?.bairro?.nome ?? ""), 60) || null, itens_lista: 0, itens_congelados: 0 });
+      if (error) throw error;
     }
-    const { data: cfg } = await admin.from("portal_config").select("vendedores_g360_em").eq("loja", loja).maybeSingle();
-    return [200, { dados: visiveis.map((l) => ({ ...l, tipo: String(l.documento ?? "").length === 11 ? "CPF" : "CNPJ", ...(porCod.get(Number(l.comprador_codigo)) ?? { pedidos: 0, valor: 0 }) })),
-      recorte: admin_ ? null : { vendedores: op.vendedores, total: linhas.length }, vendedores_g360_em: cfg?.vendedores_g360_em ?? null }];
+    let vendedor = null;
+    if (!admin_ && op.carteira.length === 1) {
+      const res = (await admin.rpc("portal_assumir_cliente", { p_loja: loja, p_comprador: comprador, p_vendedor: op.carteira[0].codigo, p_nome: op.carteira[0].nome, p_por: op.codigo, p_como: "preparar" })).data;
+      if (res === "ok" || res === "ja_era") vendedor = op.carteira[0];
+    }
+    return [200, { ok: true, na_carteira: true, novo_na_carteira: !ja, vendedor }];
   }
   if (acao === "pre_congelados_pendentes") {
     const limite = Math.min(500, Math.max(1, Math.trunc(Number(d.limite) || 200)));
@@ -299,7 +364,7 @@ Deno.serve(async (req) => {
     const ehAdmin = lista.includes("permissoes");
     if (SO_ADMIN.has(acao) && !ehAdmin) return json(403, { mensagem: "Só o administrador do painel pode fazer isso." });
     if (PRECISA[acao] && !ehAdmin && !PRECISA[acao].some((p) => lista.includes(p))) return json(403, { mensagem: "Seu usuário não tem acesso a esta área do painel." });
-    const [s, b] = await executar(acao, (corpo.dados ?? {}) as Record<string, unknown>, op, ehAdmin);
+    const [s, b] = await executar(acao, (corpo.dados ?? {}) as Record<string, unknown>, op, ehAdmin, token);
     return json(s, b);
   } catch (e) {
     console.warn("precadastro-g360: falha no banco", String(corpo.acao || ""), String((e as { code?: string })?.code ?? ""), String((e as Error)?.message ?? "").slice(0, 160));

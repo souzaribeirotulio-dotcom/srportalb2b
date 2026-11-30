@@ -13,6 +13,7 @@ import {
   entrarOperador, sairOperador, consultarClienteOperador, buscarProdutosOperador, consultarPrecosOperador,
   listarPrecosCongelados, incluirPrecoCongelado, alterarPrecoCongelado, encerrarPrecoCongelado,
   consultarFichaClienteOperador, alterarAcessoClienteOperador, consultarCepOperador, listarFotosOperador, obterFotoOperador, incluirFotoOperador, definirCapaOperador, ordenarFotosOperador, removerFotoOperador,
+  referenciasNovoClienteOperador,
 } from '../api/g360.js';
 import { chamarPainel, chamarPreCadastro } from '../api/painel.js';
 import { pedirLink } from '../api/ponte.js';
@@ -369,7 +370,7 @@ function irAba(nova) { aba = pode(nova) ? nova : 'ini'; desenharAba(); window.sc
    Guardadas no Supabase pela função permissoes-g360, que confere o operador no G360. */
 const PADRAO = []; // quem entra pela primeira vez não vê nada até um gestor liberar
 const NOMES_PERM = {
-  visita: ['➕ Preparar cliente', 'Cadastrar cliente, montar lista, preços e mandar o link'],
+  visita: ['➕ Preparar cliente', 'Cadastrar cliente, montar lista e preços'],
   cli: ['👥 Clientes', 'Cadastros, fichas e listas'],
   neg: ['💬 Negociações', 'Responder pedidos de preço'],
   prod: ['📦 Produtos', 'Nomes, fotos, preços e margens'],
@@ -1035,6 +1036,8 @@ function desenharClientes() {
     alvo: $('clPre'), pre: preCadastro, token: () => op.token, limiteMargem,
     montarLista: (c) => { montarLista(c, $('clLista')); $('clLista').scrollIntoView({ block: 'start', behavior: 'smooth' }); },
     painelCondicoes, aoSessaoEncerrada: (e) => encerrarOperador(e.message),
+    abrirFicha: (cod) => abrirFichaG360(cod, opcoesFichaG360()),
+    vendedoresG360: () => referenciasNovoClienteOperador(op.token, 'vendedor'),
   });
 }
 
@@ -2097,7 +2100,7 @@ function desenharVisita() {
   if (visita.codigo) { desenharVisitaCliente(); return; }
   alvo.innerHTML = `<div class="vis-ini">
     <h3>Preparar cliente</h3>
-    <p class="hint">Na visita: cadastre o cliente (ou abra um que já existe), monte a lista dele, combine os preços e mande o link. Ele só precisa criar a senha.</p>
+    <p class="hint">Na visita: cadastre o cliente (ou abra um que já existe), monte a lista dele e combine os preços. Depois ele mesmo cria a senha no portal, sem link e sem aprovação.</p>
     <label for="visDoc">CNPJ ou CPF do cliente</label>
     <div class="vis-busca"><input class="inp" id="visDoc" inputmode="text" autocapitalize="characters" maxlength="32" placeholder="00.000.000/0000-00" autocomplete="off">
       <button class="btn pri" id="visIr" type="button">Continuar</button></div>
@@ -2151,11 +2154,14 @@ async function desenharVisitaCliente() {
         <div class="vis-c"><p class="hint" style="margin:0 0 8px">Busque e adicione o que ele compra. Em cada produto, toque em <b>❄ Congelar</b> para gravar o preço combinado no G360 (ele vê como "Seu preço").</p><div id="visLista"></div></div></li>
       <li class="vis-p"><div class="vis-h"><span class="vis-n">3</span><b>Formas de pagamento</b></div>
         <div class="vis-c"><div id="visCond"></div></div></li>
-      <li class="vis-p"><div class="vis-h"><span class="vis-n">4</span><b>Liberar o acesso e enviar o link</b></div>
-        <div class="vis-c">
-          <div class="hint" style="margin:0 0 8px">Acesso ao portal: ${f.acesso_liberado ? '<span class="stt aprovado">Liberado</span>' : '<span class="stt reprovado">Bloqueado</span>'}. O link chega no e-mail, vale 30 minutos e serve para ele criar a senha.</div>
-          <button class="btn pri vis-enviar" id="visEnviar" type="button" ${email ? '' : 'disabled'}>${f.acesso_liberado ? '✉ Enviar link para criar a senha' : '✅ Liberar acesso e enviar link'}</button>
-          ${f.acesso_liberado || (f.pode_alterar_acesso && f.revisao !== null) ? '' : '<div class="okmsg bad">Seu usuário do G360 não pode liberar o acesso deste cliente (ou esta base ainda não permite pelo portal). Libere pelo G360 e depois envie o link aqui.</div>'}
+      <li class="vis-p"><div class="vis-h"><span class="vis-n">4</span><b>O cliente cria a senha</b></div>
+        <div class="vis-c"><div id="visPronto">${carregandoHtml('Colocando o cliente na carteira do portal…')}</div>
+          <ol class="hint" style="margin:8px 0 0;padding-left:18px;line-height:1.6">
+            <li>O cliente abre <b>portal.souzaribeiro.net</b> e toca em <b>Entrar</b>.</li>
+            <li>Toca em <b>Ainda não tenho senha</b> e digita o CNPJ ou CPF (${esc(fmtDoc(f.documento))}).</li>
+            <li>Confere os dados, cria a senha e toca em <b>Criar senha e entrar</b>.</li>
+            <li>Pronto: a lista e os preços combinados já estão lá.</li></ol>
+          <button class="btn sec" id="visCopiar" type="button" style="margin-top:8px">📋 Copiar mensagem para o cliente</button>
           <div id="visRes" aria-live="polite"></div></div></li>
     </ol>`;
   $('visTrocar').onclick = () => { visita.codigo = null; visita.ficha = null; desenharVisita(); };
@@ -2168,28 +2174,17 @@ async function desenharVisitaCliente() {
   }
   montarLista({ codigo: f.id, nome }, $('visLista'), true);
   painelCondicoes($('visCond'), f.id);
-  $('visEnviar').onclick = async (ev) => {
-    const b = ev.currentTarget; const res = $('visRes'); res.innerHTML = '';
-    if (!email) { res.innerHTML = '<div class="okmsg bad">Preencha o e-mail na ficha primeiro.</div>'; return; }
-    b.disabled = true;
-    try {
-      if (!f.acesso_liberado) {
-        if (!(f.pode_alterar_acesso && f.revisao !== null)) { res.innerHTML = '<div class="okmsg bad">Libere o acesso pelo G360 e toque aqui de novo.</div>'; return; }
-        b.textContent = 'Liberando no G360…';
-        await alterarAcessoClienteOperador(op.token, f.id, true, f.revisao);
-      }
-      b.textContent = 'Enviando o link…';
-      const msg = await pedirLink(f.documento);
-      res.innerHTML = `<div class="rv-aviso"><b>Pronto!</b> ${esc(msg)}<br>Peça para o cliente abrir o e-mail <b>${esc(email)}</b> e criar a senha. Depois é só entrar no portal: a lista e os preços já estão lá.</div>`;
-      toast('Link enviado ✓');
-      try { visita.ficha = await consultarFichaClienteOperador(op.token, f.id); } catch { /* segue */ }
-      b.textContent = '✉ Enviar o link de novo';
-    } catch (e) {
-      b.textContent = f.acesso_liberado ? '✉ Enviar link para criar a senha' : '✅ Liberar acesso e enviar link';
-      if (e.status === 401) { encerrarOperador(e.message); return; }
-      if (e.codigo === 'CADASTRO_ALTERADO') { desenharVisitaCliente(); return; }
-      mostrarMensagemErro(res, e);
-    } finally { b.disabled = false; }
+  // Sem link: o cliente entra sozinho em "Ainda não tenho senha" (precisa estar na carteira do portal).
+  preCadastro('pre_preparar', { comprador: f.id }).then((r) => {
+    const el = $('visPronto'); if (!el) return;
+    el.innerHTML = `<div class="rv-aviso"><b>Pronto para o cliente entrar.</b> ${r?.vendedor ? `Ele está na sua carteira (${esc(r.vendedor.nome)}).` : 'Ele está na carteira do portal.'} Não precisa de link nem de aprovação: o acesso é liberado quando ele criar a senha.</div>`;
+  }).catch((e) => {
+    if (e.status === 401) { encerrarOperador(e.message); return; }
+    const el = $('visPronto'); if (el) mostrarMensagemErro(el, e);
+  });
+  $('visCopiar').onclick = async () => {
+    const msg = `Olá! Seu acesso ao portal da Souza Ribeiro está pronto, com a sua lista de produtos e os seus preços.\n1. Abra portal.souzaribeiro.net e toque em Entrar\n2. Toque em "Ainda não tenho senha" e digite o CNPJ/CPF ${fmtDoc(f.documento)}\n3. Crie a sua senha e pronto!`;
+    try { await navigator.clipboard.writeText(msg); toast('Mensagem copiada ✓'); } catch { $('visRes').innerHTML = `<textarea class="inp" rows="5" readonly style="width:100%;margin-top:8px">${esc(msg)}</textarea>`; }
   };
 }
 
@@ -2199,7 +2194,7 @@ async function desenharVisitaCliente() {
    o resto a um toque. No computador as abas continuam em cima.
    ===================================================================== */
 const AREAS = [
-  ['visita', '➕', 'Preparar cliente', 'Cadastro, lista, preços e link'],
+  ['visita', '➕', 'Preparar cliente', 'Cadastro, lista e preços'],
   ['cli', '👥', 'Clientes', 'Carteira do portal, cadastros e listas'],
   ['acessos', '🔑', 'Acessos', 'Quem já entrou no portal'],
   ['neg', '💬', 'Negociações', 'Pedidos de preço dos clientes'],
@@ -2242,7 +2237,7 @@ async function desenharInicio() {
     estoqueOk && pode('estoque') && cartao('estoque', estoqueAlertas, 'Estoque em queda', 'Nenhum produto caindo rápido')].filter(Boolean);
   alvo.innerHTML = `${nCards.length ? `<h3 class="eq-tit eq-pend-t">Pendências</h3><div class="eq-cards eq-pend">${nCards.join('')}</div>` : ''}
     <div class="eq-linha">${vendasOk ? '<button class="eq-vendas" data-ir="vendas" id="iniVendas"><div class="eqv-l"><b>📊 Vendas pelo portal · últimos 7 dias</b><span class="eqv-ir">Ver painel ›</span></div><div class="eqv-n"><div><b>…</b><small>vendas</small></div></div></button>' : ''}
-    ${pode('visita') ? '<button class="eq-visita" data-ir="visita"><span class="ic2">➕</span><span><b>Preparar cliente (visita)</b><small>Cadastre, monte a lista, combine os preços e mande o link</small></span></button>' : ''}</div>
+    ${pode('visita') ? '<button class="eq-visita" data-ir="visita"><span class="ic2">➕</span><span><b>Preparar cliente (visita)</b><small>Cadastre, monte a lista e combine os preços</small></span></button>' : ''}</div>
     <h3 class="eq-tit eq-todas-t">Todas as áreas</h3>${gradeAreas(AREAS.slice(1))}`;
   ligarGrade(alvo);
   if (vendasOk) resumoVendasInicio();

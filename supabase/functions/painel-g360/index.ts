@@ -77,6 +77,8 @@ const fichaDele = (k: Ficha, op: Operador, vend: Map<number, number>) => {
   return vendedorDoOperador(k.vendedor, op);
 };
 const vendDasFichas = (fs: Ficha[]) => vendedorNoG360(fs.map((f) => Number(f.codigo_g360)));
+/** Negociações e Minha Lista: o vendedor mexe nos clientes dele e nos que ainda estão sem vendedor. */
+const clienteLiberado = (c: number, op: Operador, vend: Map<number, number>) => { const v = vend.get(c) ?? 0; return v === 0 || op.codigos.includes(v); };
 
 /** Vendedor do cadastro no G360 de cada cliente (portal_cliente_vendedor, copiado do relatório Carteira do G360).
  *  Cliente fora da tabela = sem vendedor no cadastro. */
@@ -400,12 +402,18 @@ async function executar(acao: string, d: Record<string, unknown>, token: string,
   if (acao === "negociacoes_listar") {
     const { data, error } = await admin.from("portal_negociacoes").select("*").eq("loja", loja).order("criado_em", { ascending: false }).limit(300);
     if (error) throw error;
-    return [200, { dados: data }];
+    if (ehAdmin) return [200, { dados: data }];
+    const vend = await vendedorNoG360((data ?? []).map((n) => Number(n.comprador_codigo)));
+    return [200, { dados: (data ?? []).filter((n) => clienteLiberado(Number(n.comprador_codigo), op, vend)) }];
   }
   if (acao === "negociacao_decidir") {
     // Chamada depois que o painel já gravou o preço congelado no G360 (aprovada) ou para recusar.
     const id = texto(d.id, 40); const status = texto(d.status, 12);
     if (!/^[0-9a-f-]{36}$/.test(id) || !["aprovada", "recusada"].includes(status)) return [400, { mensagem: "Dados inválidos." }];
+    if (!ehAdmin) {
+      const { data: n0 } = await admin.from("portal_negociacoes").select("comprador_codigo").eq("id", id).eq("loja", loja).maybeSingle();
+      if (!n0 || !clienteLiberado(Number(n0.comprador_codigo), op, await vendedorNoG360([Number(n0.comprador_codigo)]))) return [404, { mensagem: "Negociação não encontrada." }];
+    }
     const linha: Record<string, unknown> = { status, resposta: texto(d.resposta, 400) || null, decidido_por: "Equipe (usuário do G360)", atualizado_em: new Date().toISOString() };
     if (status === "aprovada") {
       const preco = texto(d.preco_aprovado, 20); const ate = texto(d.valido_ate, 10);
@@ -724,6 +732,7 @@ async function executar(acao: string, d: Record<string, unknown>, token: string,
     // Minha Lista montada pela equipe para um cliente (código do G360). Mesma tabela que o cliente vê.
     const comprador = Number(d.comprador);
     if (!Number.isSafeInteger(comprador) || comprador <= 0) return [400, { mensagem: "Cliente inválido." }];
+    if (!ehAdmin && !clienteLiberado(comprador, op, await vendedorNoG360([comprador]))) return [403, { mensagem: "Este cliente é de outro vendedor." }];
     if (acao === "lista_incluir") {
       const ids = (Array.isArray(d.produto_ids) ? d.produto_ids : []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0).slice(0, 500);
       if (!ids.length) return [400, { mensagem: "Escolha um produto." }];

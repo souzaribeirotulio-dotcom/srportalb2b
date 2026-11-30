@@ -49,13 +49,13 @@ export function lerCsv(texto) {
  */
 export function desenharPreCadastro(o) {
   const alvo = o.alvo;
-  const st = { lista: null, q: '', filtro: '', curva: '', pagina: 1, cfg: null, rodando: false, pausar: false };
+  const st = { lista: null, sem: [], aba: 'meus', q: '', filtro: '', curva: '', pagina: 1, cfg: null, rodando: false, pausar: false, vendRef: null };
 
   async function carregar() {
     alvo.innerHTML = '<div class="empty2">Carregando a carteira…</div>';
     try {
       const [r, c] = await Promise.all([o.pre('pre_listar'), o.pre('pre_config_ler').catch(() => null)]);
-      st.lista = r.dados || []; st.cfg = c?.dados || null; st.recorte = r.recorte || null; st.vendG360 = r.vendedores_g360_em || null;
+      st.lista = r.dados || []; st.cfg = c?.dados || null; st.recorte = r.recorte || null; st.sem = r.sem_vendedor || [];
     } catch (e) { alvo.innerHTML = `<div class="empty2">${esc(e.message)}</div>`; return; }
     pintar();
   }
@@ -70,9 +70,10 @@ export function desenharPreCadastro(o) {
     const pend = soma('cong_pendentes'); const grav = soma('cong_gravados'); const fora = soma('cong_fora');
     // Vendedor (não é administrador do painel): a função já mandou só os clientes da carteira dele no G360.
     const rec = st.recorte; const adm = !rec;
-    const notaRecorte = rec ? `<div class="hint" style="margin:6px 0 0">${rec.vendedores.length
-      ? `Mostrando só os clientes que têm <b>${esc(rec.vendedores.join(', '))}</b> como vendedor no cadastro do G360${st.vendG360 ? ` (vendedores conferidos em ${esc(new Date(st.vendG360).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))})` : ''}.`
-      : 'Seu usuário não está ligado a nenhum vendedor no G360, então nenhum cliente aparece aqui. Peça ao administrador para ligar o seu usuário ao seu vendedor no G360.'}</div>` : '';
+    const notaRecorte = rec ? `<div class="hint" style="margin:6px 0 0">${rec.carteira?.length
+      ? `Em <b>Meus clientes</b> ficam os clientes de <b>${esc(rec.carteira.map((v) => v.nome).join(', '))}</b>. Em <b>Sem vendedor</b>, procure os seus clientes e toque em <b>🙋 Sou o vendedor</b>: eles passam para a sua carteira e o faturamento deles entra no seu Painel de vendas.`
+      : 'Seu usuário não está ligado a nenhum vendedor no G360, então não dá para marcar clientes. Peça ao administrador para ligar o seu usuário ao seu vendedor no G360.'}</div>
+      <div class="ltabs" style="margin:10px 0 0"><button type="button" data-pre-aba="meus" class="${st.aba === 'meus' ? 'on' : ''}">Meus clientes (${(st.lista || []).length})</button><button type="button" data-pre-aba="sem" class="${st.aba === 'sem' ? 'on' : ''}">Sem vendedor (${st.sem.length})</button></div>` : '';
     alvo.innerHTML = `<div class="panel" style="margin:12px 16px;padding:14px 16px">
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:16px">👥 Carteira do portal</b>
           <span class="hint" style="margin:0">${l.length} cliente${l.length === 1 ? '' : 's'} · <b style="color:var(--lima)">${nEntrou} já entraram</b> · ${l.length - nEntrou} ainda não</span>
@@ -85,8 +86,9 @@ export function desenharPreCadastro(o) {
         ${adm ? `<label class="isen" style="margin-top:8px"><input type="checkbox" id="preTrava" ${st.cfg?.pre_conferir_contato ? 'checked' : ''}> No "Quero ser cliente", só criar a senha se o WhatsApp ou o e-mail digitado for o da ficha no G360</label>` : ''}
         <div class="hint" style="margin:2px 0 0">Quem está nesta lista cria a senha no próprio formulário ("Quero ser cliente" ou "Pedir acesso") e já entra vendo a Minha Lista e os preços dele, sem e-mail e sem aprovação.</div>
         <div id="preBox" aria-live="polite"></div></div>
-      ${l.length ? `<div class="afil" style="padding:0 16px"><div class="search"><input id="preQ" type="search" placeholder="Buscar por nome, código, CNPJ/CPF, cidade ou vendedor…" value="${esc(st.q)}" aria-label="Buscar cliente da carteira"></div>
-        <select id="preF" aria-label="Situação"><option value="">Todos</option><option value="nao" ${st.filtro === 'nao' ? 'selected' : ''}>Ainda não entraram</option><option value="entrou" ${st.filtro === 'entrou' ? 'selected' : ''}>Entraram</option><option value="comprou" ${st.filtro === 'comprou' ? 'selected' : ''}>Compraram pelo portal</option><option value="pend" ${st.filtro === 'pend' ? 'selected' : ''}>Com preço pendente</option></select>
+      ${rec && st.aba === 'sem' ? `<div class="afil" style="padding:0 16px"><div class="search"><input id="preQ" type="search" placeholder="Buscar cliente sem vendedor (nome, código, CNPJ/CPF ou cidade)…" value="${esc(st.q)}" aria-label="Buscar cliente sem vendedor"></div></div><div id="preLinhas"></div>`
+      : l.length ? `<div class="afil" style="padding:0 16px"><div class="search"><input id="preQ" type="search" placeholder="Buscar por nome, código, CNPJ/CPF, cidade ou vendedor…" value="${esc(st.q)}" aria-label="Buscar cliente da carteira"></div>
+        <select id="preF" aria-label="Situação"><option value="">Todos</option><option value="nao" ${st.filtro === 'nao' ? 'selected' : ''}>Ainda não entraram</option><option value="entrou" ${st.filtro === 'entrou' ? 'selected' : ''}>Entraram</option><option value="comprou" ${st.filtro === 'comprou' ? 'selected' : ''}>Compraram pelo portal</option><option value="pend" ${st.filtro === 'pend' ? 'selected' : ''}>Com preço pendente</option>${adm ? `<option value="semv" ${st.filtro === 'semv' ? 'selected' : ''}>Sem vendedor</option>` : ''}</select>
         <select id="preCv" aria-label="Curva do cliente"><option value="">Todas as curvas</option>${['A', 'B', 'C'].map((k) => `<option value="${k}" ${st.curva === k ? 'selected' : ''}>Curva ${k} (${l.filter((c) => c.curva === k).length})</option>`).join('')}</select></div>
         <div id="preLinhas"></div>` : (adm ? '<div class="empty2" style="margin:0 16px 16px">Nenhum cliente na carteira ainda. Clique em "📥 Importar lote" e escolha os dois arquivos do lote.</div>' : '<div class="empty2" style="margin:0 16px 16px">Nenhum cliente da sua carteira está nesta lista.</div>')}`;
     $('preImp')?.addEventListener('click', abrirImportar);
@@ -97,6 +99,8 @@ export function desenharPreCadastro(o) {
       try { st.cfg = (await o.pre('pre_config_salvar', { pre_conferir_contato: v })).dados; toast(v ? 'Trava ligada: o formulário confere o WhatsApp ou o e-mail' : 'Trava desligada'); }
       catch (er) { e.target.checked = !v; toast(er.message); } finally { e.target.disabled = false; }
     };
+    alvo.querySelectorAll('[data-pre-aba]').forEach((b) => { b.onclick = () => { st.aba = b.dataset.preAba; st.q = ''; st.pagina = 1; pintar(); }; });
+    if (rec && st.aba === 'sem') { $('preQ').addEventListener('input', () => { st.q = $('preQ').value; st.pagina = 1; linhasSem(); }); linhasSem(); return; }
     if (!l.length) return;
     $('preQ').addEventListener('input', () => { st.q = $('preQ').value; st.pagina = 1; linhas(); });
     $('preF').onchange = () => { st.filtro = $('preF').value; st.pagina = 1; linhas(); };
@@ -108,9 +112,9 @@ export function desenharPreCadastro(o) {
     const q = semAcento(st.q.trim()); const qd = q.replace(/[^a-z0-9]/g, '');
     const l = (st.lista || []).filter((c) => {
       if (st.curva && c.curva !== st.curva) return false;
-      if (st.filtro === 'pend' ? !Number(c.cong_pendentes) : st.filtro && situacao(c) !== st.filtro) return false;
+      if (st.filtro === 'semv') { if (c.vendedor_codigo) return false; } else if (st.filtro === 'pend' ? !Number(c.cong_pendentes) : st.filtro && situacao(c) !== st.filtro) return false;
       if (!q) return true;
-      return semAcento(`${c.nome} ${c.cidade || ''} ${c.vendedores || ''} ${c.comprador_codigo}`).includes(q) || (qd.length >= 4 && String(c.documento || '').toLowerCase().includes(qd));
+      return semAcento(`${c.nome} ${c.cidade || ''} ${c.vendedor_nome || ''} ${c.comprador_codigo}`).includes(q) || (qd.length >= 4 && String(c.documento || '').toLowerCase().includes(qd));
     });
     // Filtrando por curva: do cliente que mais comprou para o que menos comprou.
     return st.curva ? l.sort((a, b) => Number(b.faturamento || 0) - Number(a.faturamento || 0)) : l;
@@ -124,11 +128,11 @@ export function desenharPreCadastro(o) {
     $('preLinhas').innerHTML = `<div class="crow2 h"><div>Cliente (${f.length})</div><div>Cód. G360</div><div>Situação</div><div>Lista e preços</div><div></div></div>`
       + (pag.length ? pag.map((c) => {
         const [rot, cor] = ROTULO[situacao(c)];
-        return `<div class="crow2" data-cod="${esc(c.comprador_codigo)}"><div class="nm"><b>${c.curva ? `<span class="mk" style="background:${c.curva === 'A' ? 'rgba(178,224,74,.22);color:var(--lima)' : 'rgba(255,255,255,.08)'};margin-right:6px">${esc(c.curva)}</span>` : ''}${esc(c.nome)}</b><small>${esc(c.tipo)} ${esc(c.documento || '')} · ${esc(c.cidade || '—')}${c.vendedores ? ` · ${esc(c.vendedores)}` : ''} · última compra ${esc(dataBr(c.ultima_compra))}${c.faturamento ? ` · comprou ${esc(brl(c.faturamento))} no período` : ''}</small></div>
+        return `<div class="crow2" data-cod="${esc(c.comprador_codigo)}"><div class="nm"><b>${c.curva ? `<span class="mk" style="background:${c.curva === 'A' ? 'rgba(178,224,74,.22);color:var(--lima)' : 'rgba(255,255,255,.08)'};margin-right:6px">${esc(c.curva)}</span>` : ''}${esc(c.nome)}</b><small>${esc(c.tipo)} ${esc(c.documento || '')} · ${esc(c.cidade || '—')} · ${c.vendedor_codigo ? `Vendedor: <b>${esc(c.vendedor_nome || `cód. ${c.vendedor_codigo}`)}</b>` : '<b style="color:#ffb5ac">sem vendedor</b>'} · última compra ${esc(dataBr(c.ultima_compra))}${c.faturamento ? ` · comprou ${esc(brl(c.faturamento))} no período` : ''}</small></div>
           <div class="sm sm2">${esc(c.comprador_codigo)}</div>
           <div class="sm"><b style="color:${cor}">${esc(rot)}</b>${c.ultimo_acesso ? `<small style="display:block">último acesso ${esc(new Date(c.ultimo_acesso).toLocaleDateString('pt-BR'))}</small>` : ''}${c.pedidos ? `<small style="display:block">${c.pedidos} pedido${c.pedidos === 1 ? '' : 's'} · ${esc(brl(c.valor))}</small>` : ''}</div>
           <div class="sm">${Number(c.itens_lista)} na lista<small style="display:block">❄ ${Number(c.cong_gravados)} congelados${Number(c.cong_pendentes) ? ` · ${Number(c.cong_pendentes)} pendentes` : ''}</small></div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="tool ab" data-ml type="button">⭐ Minha Lista</button><button class="tool ab" data-pr type="button">❄ Preços</button><button class="tool ab" data-pg type="button">💳 Pagamento</button></div></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="tool ab" data-fi type="button">📋 Ficha</button>${st.recorte ? '' : '<button class="tool ab" data-vd type="button">👤 Vendedor</button>'}<button class="tool ab" data-ml type="button">⭐ Minha Lista</button><button class="tool ab" data-pr type="button">❄ Preços</button><button class="tool ab" data-pg type="button">💳 Pagamento</button></div></div>
           <div data-det="${esc(c.comprador_codigo)}" hidden style="padding:0 16px 12px"></div>`;
       }).join('') : '<div class="empty2">Nenhum cliente com esse filtro.</div>')
       + (paginas > 1 ? `<div class="row" style="justify-content:center;gap:8px;padding:12px"><button class="tool" id="preAnt" ${st.pagina === 1 ? 'disabled' : ''}>‹ Anterior</button><span class="hint" style="margin:0">Página ${st.pagina} de ${paginas}</span><button class="tool" id="preProx" ${st.pagina === paginas ? 'disabled' : ''}>Próxima ›</button></div>` : '');
@@ -139,12 +143,67 @@ export function desenharPreCadastro(o) {
       const det = $('preLinhas').querySelector(`[data-det="${cod}"]`);
       const alternar = (tipo, fn) => { if (!det.hidden && det.dataset.tipo === tipo) { det.hidden = true; det.innerHTML = ''; return; } det.hidden = false; det.dataset.tipo = tipo; fn(); };
       row.querySelector('[data-ml]').onclick = () => { o.montarLista({ codigo: cod, nome: c.nome }); };
+      row.querySelector('[data-fi]').onclick = () => o.abrirFicha?.(cod);
+      if (row.querySelector('[data-vd]')) row.querySelector('[data-vd]').onclick = () => alternar('vd', () => escolherVendedor(det, c));
       row.querySelector('[data-pr]').onclick = () => alternar('pr', () => precosDoCliente(det, c));
       row.querySelector('[data-pg]').onclick = () => alternar('pg', () => {
         det.innerHTML = '<div class="panel" style="margin:0;padding:12px 14px"><b>Formas de pagamento no portal</b><small class="hint" style="display:block;margin:2px 0 8px">Desmarque para esconder deste cliente. Para esconder de todos, use Configurações.</small><div data-cond-box></div></div>';
         o.painelCondicoes(det.querySelector('[data-cond-box]'), cod);
       });
     });
+  }
+
+  /** Vendedor: clientes sem vendedor, só para achar e assumir (sem preços nem lista). */
+  function linhasSem() {
+    const q = semAcento(st.q.trim()); const qd = q.replace(/[^a-z0-9]/g, '');
+    const f = st.sem.filter((c) => !q || semAcento(`${c.nome} ${c.cidade || ''} ${c.comprador_codigo}`).includes(q) || (qd.length >= 4 && String(c.documento || '').toLowerCase().includes(qd)));
+    const paginas = Math.max(1, Math.ceil(f.length / POR_PAGINA)); st.pagina = Math.min(st.pagina, paginas);
+    const pag = f.slice((st.pagina - 1) * POR_PAGINA, st.pagina * POR_PAGINA);
+    const cart = st.recorte?.carteira || [];
+    $('preLinhas').innerHTML = `<div class="crow2 h"><div>Cliente sem vendedor (${f.length})</div><div>Cód. G360</div><div></div></div>`
+      + (pag.length ? pag.map((c) => `<div class="crow2" data-sem="${esc(c.comprador_codigo)}"><div class="nm"><b>${c.curva ? `<span class="mk" style="margin-right:6px">${esc(c.curva)}</span>` : ''}${esc(c.nome)}</b><small>${esc(String(c.documento || '').length === 11 ? 'CPF' : 'CNPJ')} ${esc(c.documento || '')} · ${esc(c.cidade || '—')}</small></div>
+          <div class="sm sm2">${esc(c.comprador_codigo)}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${cart.length > 1 ? `<select class="inp" data-qual aria-label="Qual vendedor" style="height:36px">${cart.map((v) => `<option value="${esc(v.codigo)}">${esc(v.nome)}</option>`).join('')}</select>` : ''}
+            <button class="btn pri" data-assumir type="button" style="height:36px" ${cart.length ? '' : 'disabled'}>🙋 Sou o vendedor</button></div></div>`).join('')
+        : `<div class="empty2">${st.sem.length ? 'Nenhum cliente sem vendedor com essa busca.' : 'Todos os clientes da carteira já têm vendedor.'}</div>`)
+      + (paginas > 1 ? `<div class="row" style="justify-content:center;gap:8px;padding:12px"><button class="tool" id="preAnt" ${st.pagina === 1 ? 'disabled' : ''}>‹ Anterior</button><span class="hint" style="margin:0">Página ${st.pagina} de ${paginas}</span><button class="tool" id="preProx" ${st.pagina === paginas ? 'disabled' : ''}>Próxima ›</button></div>` : '');
+    $('preAnt')?.addEventListener('click', () => { st.pagina--; linhasSem(); });
+    $('preProx')?.addEventListener('click', () => { st.pagina++; linhasSem(); });
+    $('preLinhas').querySelectorAll('[data-sem]').forEach((row) => {
+      row.querySelector('[data-assumir]').onclick = async (ev) => {
+        const b = ev.currentTarget; const cod = Number(row.dataset.sem); const sel = row.querySelector('[data-qual]');
+        b.disabled = true; b.textContent = 'Marcando…';
+        try {
+          await o.pre('pre_assumir', { comprador: cod, ...(sel ? { vendedor: Number(sel.value) } : {}) });
+          toast('Cliente na sua carteira ✓');
+          await carregar(); // recarrega: o cliente sai de "Sem vendedor" e entra em "Meus clientes", com tudo dele
+        } catch (e) {
+          if (e.status === 401) { o.aoSessaoEncerrada?.(e); return; }
+          toast(e.message); b.disabled = false; b.textContent = '🙋 Sou o vendedor';
+          if (e.status === 409) carregar();
+        }
+      };
+    });
+  }
+
+  /** Administrador: escolhe, troca ou tira o vendedor do cliente (lista de vendedores do G360). */
+  async function escolherVendedor(det, c) {
+    det.innerHTML = '<div class="empty2">Carregando os vendedores do G360…</div>';
+    try { if (!st.vendRef) st.vendRef = (await o.vendedoresG360()) || []; }
+    catch (e) { det.innerHTML = `<div class="empty2">${esc(e.message)}</div>`; return; }
+    det.innerHTML = `<div class="panel" style="margin:0;padding:12px 14px"><b>Vendedor deste cliente no portal</b>
+      <small class="hint" style="display:block;margin:2px 0 8px">Vale só no portal (carteira e Painel de vendas do vendedor). O cadastro no G360 não muda.</small>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><select class="inp" data-vsel style="max-width:320px"><option value="0">Sem vendedor</option>${st.vendRef.map((v) => `<option value="${esc(v.id)}" ${Number(v.id) === Number(c.vendedor_codigo) ? 'selected' : ''}>${esc(v.nome)}</option>`).join('')}</select>
+      <button class="btn pri" data-vok type="button" style="height:38px">Salvar</button></div></div>`;
+    det.querySelector('[data-vok]').onclick = async (ev) => {
+      const b = ev.currentTarget; const sel = det.querySelector('[data-vsel]'); const v = Number(sel.value);
+      b.disabled = true;
+      try {
+        await o.pre('pre_vendedor_definir', { comprador: Number(c.comprador_codigo), vendedor: v, vendedor_nome: v ? sel.options[sel.selectedIndex].text : null });
+        c.vendedor_codigo = v || null; c.vendedor_nome = v ? sel.options[sel.selectedIndex].text : null;
+        toast('Vendedor salvo ✓'); linhas();
+      } catch (e) { if (e.status === 401) { o.aoSessaoEncerrada?.(e); return; } toast(e.message); b.disabled = false; }
+    };
   }
 
   async function precosDoCliente(det, c) {
