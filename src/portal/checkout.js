@@ -129,9 +129,9 @@ function desenharBase() {
       <div class="pay">${op.pagamento.condicoes.length ? op.pagamento.condicoes.map((c) => `<label><input type="radio" name="pg" value="${c.id}" ${Number(escolha.condicao_id) === c.id ? 'checked' : ''}><span>${esc(c.descricao)}<small>${c.pedido_minimo ? `Pedido mínimo ${esc(dinheiro(c.pedido_minimo))}` : ''}${c.parcelas > 1 ? `${c.pedido_minimo ? ' · ' : ''}${c.parcelas} parcelas` : ''}</small></span></label>`).join('')
         : op.pagamento.escondidasTodas ? '<div class="rv-aviso bad">Nenhuma condição de pagamento disponível no portal para o seu cadastro. Fale com o seu vendedor da Souza Ribeiro.</div>'
         : '<div class="rv-aviso">Nenhuma condição de pagamento liberada para o seu cadastro. A revisão vai indicar o que fazer.</div>'}</div></div>` : ''}
+    <div id="cPagarBox"></div>
     <label for="cObs">Observação (opcional)</label><textarea id="cObs" rows="2" maxlength="400" placeholder="Ex.: entregar pela manhã, falar com João">${esc(escolha.observacao)}</textarea>
     <div class="cont-obs"><span id="cObsN">${escolha.observacao.length}</span>/400</div>
-    <div id="cPagarBox"></div>
     <div id="cEnvio" aria-live="polite"></div>
     <div class="act"><button type="button" class="btn sec" id="cX">Voltar</button><button type="button" class="btn pri" id="cOk" disabled>Confirmar pedido</button></div>`;
   $('cX').onclick = fechar;
@@ -208,7 +208,7 @@ function desenharResumo() {
   const semCondicao = opcoes?.pagamento?.exigido !== 'nenhum' && opcoes?.pagamento?.escondidasTodas === true;
   const podePagar = podePagarAgora();
   if (!podePagar) pagar = 'entrega';
-  // Fica logo acima do botão, depois da condição de pagamento e da observação: é a última escolha antes de confirmar.
+  // Logo abaixo da condição de pagamento: aparece quando a pessoa escolhe Pix, crédito ou débito.
   const caixaPagar = $('cPagarBox');
   if (caixaPagar) caixaPagar.innerHTML = '';
   if (podePagar && caixaPagar) {
@@ -233,15 +233,25 @@ function rotuloBotao() { const ok = $('cOk'); if (ok && !ocupado) ok.textContent
 /** Pagar agora: a função refaz a revisão no G360 e cria o link com o total dele; o pedido só vai depois do pagamento. */
 async function irParaPagamento() {
   const alvo = $('cEnvio'); if (!alvo) return;
+  // A aba nova abre já no clique (depois da espera o navegador bloquearia); sem ela, o pagamento abre nesta mesma aba.
+  let aba = null;
+  try { aba = window.open('', '_blank'); if (aba) { aba.opener = null; aba.document.title = 'Mercado Pago'; aba.document.body.innerHTML = '<p style="font-family:sans-serif;padding:24px">Abrindo o pagamento no Mercado Pago…</p>'; } } catch { aba = null; }
   travar(true);
   alvo.innerHTML = '<div class="rv-aviso">Abrindo o pagamento no Mercado Pago…</div>';
   try {
     const r = await criarPagamento(sessao.token, revisao.corpo);
     if (!r.checkout_url || !/^https:\/\/([a-z0-9-]+\.)*(mercadopago\.com(\.br)?|mercadolivre\.com\.br|mpago\.la)\//.test(r.checkout_url)) throw new Error('Não foi possível abrir o pagamento agora.');
     marcarPagamentoAberto(true);
+    if (aba && !aba.closed) {
+      aba.location.replace(r.checkout_url);
+      ocupado = false;
+      esperarOutraAba({ id: r.id, checkout_url: r.checkout_url, valor: r.valor });
+      return;
+    }
     alvo.innerHTML = '<div class="rv-aviso">Indo para o Mercado Pago… Depois de pagar, você volta para cá e o pedido é enviado.</div>';
     location.assign(r.checkout_url);
   } catch (e) {
+    try { aba?.close(); } catch { /* já fechada */ }
     ocupado = false; travar(false);
     if (e?.status === 401) { alvo.innerHTML = '<div class="rv-aviso bad">Sua sessão terminou. Entre novamente.</div>'; return; }
     alvo.innerHTML = `<div class="rv-aviso bad"><b>O pagamento não abriu.</b> ${esc(e?.message || '')} Você pode tentar de novo ou escolher Pagar na entrega.</div>`;
@@ -435,4 +445,39 @@ async function concluirPago(p) {
     <div class="hint">Código para o suporte: ${esc([e.codigo, e.requestId].filter(Boolean).join(' · ') || r.tipo)}</div>
     <div class="act"><button type="button" class="btn pri" id="pgF">Fechar</button></div>`;
   $('pgF').onclick = () => fecharModal('mChk');
+}
+
+/* ---------- pagamento na outra aba ----------
+   Esta aba fica conferindo o pagamento; quando o Mercado Pago aprova, o pedido segue aqui mesmo.
+   A aba do Mercado Pago, ao voltar para o portal, vê que esta aba está esperando e só mostra "pode fechar". */
+const chaveEspera = (id) => `g360:pagamento-aba:${id}`;
+export function abaEsperandoPagamento(id) {
+  try { return Date.now() - Number(localStorage.getItem(chaveEspera(id)) || 0) < 12000; } catch { return false; }
+}
+function esperarOutraAba(p) {
+  const pulso = () => { try { localStorage.setItem(chaveEspera(p.id), String(Date.now())); } catch { /* sem storage */ } };
+  pulso();
+  const timer = setInterval(pulso, 3000);
+  const parar = () => { clearInterval(timer); window.removeEventListener('storage', aoVoltar); try { localStorage.removeItem(chaveEspera(p.id)); } catch { /* nada */ } };
+  let conferir = null;
+  const aoVoltar = (e) => { if (e.key === `g360:pagamento-volta:${p.id}` && conferir) conferir(); };
+  window.addEventListener('storage', aoVoltar);
+  caixaPagamento(`<div class="rv-aviso"><b>Pague na aba do Mercado Pago que abriu</b> (${esc(dinheiro(p.valor))}). Assim que o pagamento for aprovado, o seu pedido é enviado aqui, sem você precisar fazer mais nada.</div>
+    <div class="rv-aviso" id="pgEstado">Aguardando o pagamento…</div>
+    <div class="act"><button type="button" class="btn sec" id="pgAbrir">Abrir o pagamento de novo</button><button type="button" class="btn pri" id="pgDeNovo">Já paguei, conferir</button></div>`);
+  $('pgAbrir').onclick = () => { const w = window.open(p.checkout_url, '_blank', 'noopener'); if (!w) location.assign(p.checkout_url); };
+  const fim = Date.now() + 31 * 60_000;
+  let rodando = false;
+  conferir = async () => {
+    if (rodando) return; rodando = true;
+    let atual = null;
+    try { atual = (await situacaoPagamentos(sessao.token, p.id))[0]; } catch { atual = null; }
+    rodando = false;
+    if (!$('pgEstado') || !sessao.ativa) { parar(); return; }
+    if (atual?.status === 'pago' && !atual.pedido_id && atual.corpo) { parar(); concluirPago(atual); return; }
+    if (atual && (atual.pedido_id || atual.status === 'cancelado' || atual.status === 'estornado')) { parar(); acompanhar(atual); return; }
+    if (Date.now() > fim) { parar(); $('pgEstado').innerHTML = 'O prazo do pagamento terminou. Nenhum pedido foi enviado: você pode tentar de novo pelo carrinho.'; return; }
+  };
+  $('pgDeNovo').onclick = conferir;
+  (async () => { while ($('pgEstado') && Date.now() < fim + 5000) { await esperar(4000); if (!$('pgEstado')) break; await conferir(); } parar(); })();
 }

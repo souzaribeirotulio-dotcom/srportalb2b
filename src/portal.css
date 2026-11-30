@@ -1087,3 +1087,5 @@ html.tema-claro .eco-cx{color:#3d6b10}
    botão "Revisar pedido". Volta sozinha quando a janela fecha. */
 body:has(#drawer.open) #souzinha-widget:not(.sz-open),
 body:has(.mod.open) #souzinha-widget:not(.sz-open) { display: none !important; }
+/* "Quando pagar": a bolinha não encolhe quando o texto quebra em várias linhas. */
+#cPagar .pay input[type=radio] { flex: none; }

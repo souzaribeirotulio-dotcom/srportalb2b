@@ -57,9 +57,9 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(args=['--no-sandbox'])
     ctxb = br.new_context(viewport={'width': 1280, 'height': 900}); pg = ctxb.new_page(); erros = []
     pg.on('pageerror', lambda e: erros.append(str(e)))
-    pg.route('**/*', sim.rota)
-    pg.route('https://pagamento.example.invalid/**', funcao)
-    pg.route('https://www.mercadopago.com.br/**', mercado_pago)
+    ctxb.route('**/*', sim.rota)
+    ctxb.route('https://pagamento.example.invalid/**', funcao)
+    ctxb.route('https://www.mercadopago.com.br/**', mercado_pago)
     pg.goto(BASE + '/'); pg.wait_for_selector('#grid .card')
     pg.eval_on_selector('#tbConta', 'b => b.click()'); pg.wait_for_selector('#lgC'); pg.fill('#lgC', quem); pg.fill('#lgS', sim.compradores[quem]['senha']); pg.click('#lgOk')
     pg.wait_for_selector('body.logged #grid .card'); pg.wait_for_timeout(800)
@@ -79,16 +79,21 @@ with sync_playwright() as pw:
     antes = sim.post_pedidos
     pg.check('input[name=qp][value="agora"]')
     checar(pg.inner_text('#cOk') == 'Ir para o pagamento', f'rótulo: {pg.inner_text("#cOk")}')
-    pg.click('#cOk')
-    pg.wait_for_url('**/pedidos**', timeout=15000)
-    checar(sim.post_pedidos == antes, 'pedido saiu antes do pagamento')
+    with ctxb.expect_page() as nova:
+        pg.click('#cOk')
+    aba = nova.value
+    aba.wait_for_url('**/pedidos?pagamento=**', timeout=15000); aba.wait_for_selector('text=Pode fechar esta aba', timeout=10000)
+    checar('Pague na aba do Mercado Pago' in pg.inner_text('#chkBox'), 'a aba do portal não ficou esperando')
     pg.wait_for_selector('#chkBox .ok', timeout=20000)
+    checar(aba.locator('#grid').count() == 0 or not aba.locator('#chkBox .ok').count(), 'a aba do Mercado Pago também enviou')
+    aba.close()
     t = pg.inner_text('#chkBox')
     checar('Pedido enviado' in t and 'Pago pelo Mercado Pago' in t and 'Pix' in t, f'sucesso: {t}')
     checar(sim.post_pedidos == antes + 1, f'pedidos enviados: {sim.post_pedidos - antes}')
     p = list(pags.values())[0]
     checar(p['pedido_id'] and sim.pedidos[-1]['chave'] == p['chave'], 'o pedido não usou a chave do pagamento ou não foi vinculado')
     checar('pagamento=' not in pg.url, 'o ?pagamento= ficou no endereço')
+    # Abrir a revisão e escolher a condição: o "Quando pagar" fica logo abaixo da condição de pagamento
     # 3. Abrir de novo não reenvia
     pg.click('#okC'); pg.goto(BASE + '/pedidos'); pg.wait_for_timeout(2500)
     checar(sim.post_pedidos == antes + 1, 'reenviou o pedido pago')
@@ -98,7 +103,9 @@ with sync_playwright() as pw:
     abrir_revisao(pg, 1); pg.check('input[name=qp][value="agora"]')
     sim.cenario['pedidos_post'] = ['mudar_preco']
     antes = len(sim.pedidos)
-    pg.click('#cOk'); pg.wait_for_url('**/pedidos**', timeout=15000)
+    with ctxb.expect_page() as nova:
+        pg.click('#cOk')
+    nova.value.wait_for_selector('text=Pode fechar esta aba', timeout=15000); nova.value.close()
     pg.wait_for_selector('text=o pedido não pôde ser concluído', timeout=20000)
     p2 = [x for x in pags.values() if x is not p][0]
     checar(len(sim.pedidos) == antes and p2['pedido_erro'] and 'REVISAO_ALTERADA' in p2['pedido_erro'], f'falha não registrada: {p2}')

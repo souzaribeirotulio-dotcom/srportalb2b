@@ -19,7 +19,7 @@ import { liberarFotosDaTela, limparCacheFotos } from './ui/fotos.js';
 import { telaPedirLink } from './telas/pedir-link.js';
 import { telaDefinirSenha, receberTokenDoLink } from './telas/definir-senha.js';
 import { mostrarLoja, limparLoja, fecharTudo, prepararCasca } from './portal/loja.js';
-import { limparCheckout } from './portal/checkout.js';
+import { limparCheckout, abaEsperandoPagamento } from './portal/checkout.js';
 import { ligarCamadas } from './ui/camadas.js';
 import { carregarExibicao, codigosAtivosPublicos } from './catalogo/exibicao.js';
 import { limparListaTela } from './portal/lista.js';
@@ -159,6 +159,17 @@ async function desenhar() {
   const minhaTela = ++numeroTela;
   liberarFotosDaTela();
   const c = caminho();
+  // Volta do Mercado Pago numa aba nova, com a aba do portal esperando: o pedido segue lá; aqui é só fechar.
+  const pagId = new URLSearchParams(location.search).get('pagamento');
+  if (pagId && abaEsperandoPagamento(pagId)) {
+    try { localStorage.setItem(`g360:pagamento-volta:${pagId}`, String(Date.now())); } catch { /* sem storage */ }
+    modo('cartao');
+    const conteudo = cascaCartao();
+    document.getElementById('g360Titulo').textContent = 'Pagamento';
+    conteudo.innerHTML = '<div class="g360-estado"><p><b>Pagamento enviado ao Mercado Pago.</b></p><p>Pode fechar esta aba e voltar para a aba do portal: o seu pedido segue lá assim que o pagamento for aprovado.</p><p><button type="button" class="btn pri" id="pgFechar">Fechar esta aba</button></p></div>';
+    document.getElementById('pgFechar').onclick = () => window.close();
+    return;
+  }
   let loja;
   try { loja = await carregarLoja(); } catch (e) { if (minhaTela === numeroTela) erroDaLoja(e); return; }
   if (minhaTela !== numeroTela) return;
