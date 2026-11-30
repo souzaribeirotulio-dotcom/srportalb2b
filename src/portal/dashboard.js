@@ -79,7 +79,10 @@ function pintar(alvo, d, opcoes, carregando = false) {
     ? `<span class="db-var ${mg.percentual < lim ? 'desce' : 'sobe'}">${mg.percentual < lim ? '▼ abaixo' : '✓ acima'} do mínimo de ${pct(lim, 0)}</span>${mg.cobertura < 99.5 ? `<small class="db-nota">calculada em ${pct(mg.cobertura, 0)} das vendas</small>` : ''}`
     : `<small class="db-nota">${d.custo_visivel === false ? 'Seu usuário do G360 não vê custo (acesso 01110)' : 'Sem vendas com custo no período'}</small>`;
   const vazio = !d.pedidos;
-  alvo.innerHTML = `${cabecalho(carregando)}
+  const nota = d.recorte ? `<p class="db-nota" style="margin:0 0 10px">${d.recorte.vendedores?.length
+    ? `Só os clientes de ${esc(d.recorte.vendedores.join(', '))}.`
+    : 'Seu usuário não está ligado a nenhum vendedor no G360: aparecem só os clientes que você cadastrou.'}</p>` : '';
+  alvo.innerHTML = `${cabecalho(carregando)}${nota}
     <div class="db-kpis">
       ${kpi('Vendas', brl(d.valor), variacao(d.valor, d.anterior.valor), true)}
       ${kpi('Pedidos', d.pedidos.toLocaleString('pt-BR'), variacao(d.pedidos, d.anterior.pedidos))}

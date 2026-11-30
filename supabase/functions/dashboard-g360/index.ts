@@ -1,6 +1,10 @@
 /* dashboard-g360 — números de vendas do portal para o painel dos GESTORES.
    POST {"token": <operador do G360>, "dias": 1|7|30|90} (só Content-Type; origens de PORTAL_ORIGENS).
    - Confere o operador com GET operadores/me e exige a permissão 'vendas' do painel.
+   - Quem não é administrador do painel ('permissoes') vê só os clientes dele: os do lote com o
+     vendedor dele (portal_pre_cadastro.vendedores), as fichas do portal com o vendedor dele ou criadas
+     por ele (portal_cadastros) e, quando o G360 restringe a carteira, os que a ficha do G360 abre
+     com o token dele (GET operadores/clientes/{cliente}).
    - Vendas: pedidos feitos pelo portal (portal_eventos, tipo 'pedido'), período atual e o anterior
      (para a comparação), por dia, por produto e por cliente.
    - Margem bruta: (venda − custo) ÷ venda, com o CUSTO ATUAL do G360 (operadores/produtos/busca com o
@@ -25,6 +29,15 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 
 type Item = { produto_id?: number; codigo?: string; nome?: string; quantidade?: string; total?: string; unidade_id?: string | null };
+const normal = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+/** Nome do vendedor (do lote ou da ficha do portal) é um dos vendedores do operador no G360? Nome inteiro ou primeiro nome. */
+const doVendedor = (nome: unknown, meus: string[]) => {
+  const v = normal(String(nome ?? "")); if (!v) return false;
+  return meus.some((n) => n === v || n.split(" ")[0] === v || n.startsWith(v + " "));
+};
+// Cliente que a ficha do G360 abriu (ou não) para o operador: guardado 10 min, pelo código do operador.
+const fichaG360 = new Map<string, { ate: number; ok: boolean }>();
+
 type Ev = { comprador_codigo: number; valor: string | null; itens: Item[] | null; criado_em: string; pedido_numero: string | null };
 
 Deno.serve(async (req) => {
@@ -49,9 +62,15 @@ Deno.serve(async (req) => {
     const me = await fetch(base + "operadores/me", { headers: { Authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(8000) });
     if (me.status === 401) return res(401, { mensagem: "Sua sessão do painel terminou. Entre novamente." });
     if (me.status !== 200) return res(503, { mensagem: "Não foi possível conferir a sessão. Tente de novo." });
-    const codigoOp = (await me.json())?.dados?.operador?.codigo;
-    const { data: perms } = await admin.rpc("painel_permissoes_efetivas", { p_loja: LOJA, p_codigo: codigoOp });
+    const dm = (await me.json())?.dados;
+    const codigoOp = dm?.operador?.codigo;
+    if (!Number.isSafeInteger(codigoOp)) return res(503, { mensagem: "Não foi possível conferir a sessão. Tente de novo." });
+    const { data: perms, error: ep } = await admin.rpc("painel_permissoes_efetivas", { p_loja: LOJA, p_codigo: codigoOp });
+    if (ep) throw ep;
     if (!(perms || []).includes("vendas")) return res(403, { mensagem: "Você não tem acesso ao painel de vendas." });
+    const ehAdmin = (perms || []).includes("permissoes");
+    const meusVend: string[] = (Array.isArray(dm?.carteira?.vendedores) ? dm.carteira.vendedores : []).map((v: { nome?: unknown }) => normal(String(v?.nome ?? ""))).filter(Boolean);
+    const restrita = dm?.carteira?.restrita === true;
 
     // Períodos (dias corridos, horário de Brasília): atual e o anterior de mesmo tamanho
     const agora = new Date();
@@ -61,8 +80,51 @@ Deno.serve(async (req) => {
     const { data: ev, error } = await admin.from("portal_eventos").select("comprador_codigo, valor, itens, criado_em, pedido_numero")
       .eq("loja", LOJA).eq("tipo", "pedido").gte("criado_em", inicioAnt.toISOString()).order("criado_em", { ascending: false }).limit(20000);
     if (error) throw error;
-    const atual = (ev as Ev[] || []).filter((e) => new Date(e.criado_em) >= inicio);
-    const anterior = (ev as Ev[] || []).filter((e) => new Date(e.criado_em) < inicio);
+    const { data: acessos } = await admin.from("portal_acessos").select("comprador_codigo, nome, ultimo_em").eq("loja", LOJA);
+    let todos = (ev as Ev[] || []);
+    let acessosMeus = acessos ?? [];
+    if (!ehAdmin) {
+      const meus = await clientesDoOperador([...new Set([...todos.map((e) => Number(e.comprador_codigo)), ...acessosMeus.filter((a) => a.ultimo_em >= inicio.toISOString()).map((a) => Number(a.comprador_codigo))])]);
+      if (meus === null) return res(401, { mensagem: "Sua sessão do painel terminou. Entre novamente." });
+      todos = todos.filter((e) => meus.has(Number(e.comprador_codigo)));
+      acessosMeus = acessosMeus.filter((a) => meus.has(Number(a.comprador_codigo)));
+    }
+    const atual = todos.filter((e) => new Date(e.criado_em) >= inicio);
+    const anterior = todos.filter((e) => new Date(e.criado_em) < inicio);
+
+    /** Dos códigos de cliente, os que são do operador. null = sessão encerrada no meio. */
+    async function clientesDoOperador(codigos: number[]): Promise<Set<number> | null> {
+      const meus = new Set<number>();
+      const cods = codigos.filter((c) => Number.isSafeInteger(c) && c > 0);
+      if (!cods.length) return meus;
+      const { data: lote, error: e1 } = await admin.from("portal_pre_cadastro").select("comprador_codigo, vendedores").eq("loja", LOJA).in("comprador_codigo", cods);
+      if (e1) throw e1;
+      for (const l of lote ?? []) if (String(l.vendedores ?? "").split(",").some((n) => doVendedor(n, meusVend))) meus.add(Number(l.comprador_codigo));
+      const { data: fichas, error: e2 } = await admin.from("portal_cadastros").select("codigo_g360, vendedor, criado_por_operador").eq("loja", LOJA).in("codigo_g360", cods);
+      if (e2) throw e2;
+      for (const f of fichas ?? []) if (Number(f.criado_por_operador) === codigoOp || doVendedor(f.vendedor, meusVend)) meus.add(Number(f.codigo_g360));
+      // Carteira restrita no G360: a própria ficha diz se o cliente está no recorte dele (200) ou não (404).
+      if (restrita) {
+        const faltam = cods.filter((c) => !meus.has(c)).slice(0, 150);
+        let fim = false;
+        for (let i = 0; i < faltam.length && !fim; i += 4) {
+          await Promise.all(faltam.slice(i, i + 4).map(async (c) => {
+            const k = `${codigoOp}:${c}`; const g = fichaG360.get(k);
+            if (g && g.ate > Date.now()) { if (g.ok) meus.add(c); return; }
+            const r = await fetch(base + `operadores/clientes/${c}`, { headers: { Authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(8000) });
+            await r.body?.cancel();
+            if (r.status === 401) { fim = true; return; }
+            if (r.status === 200 || r.status === 404) {
+              fichaG360.set(k, { ate: Date.now() + 600_000, ok: r.status === 200 });
+              if (r.status === 200) meus.add(c);
+            }
+          }));
+        }
+        if (fim) return null;
+        if (fichaG360.size > 5000) for (const [k, v] of fichaG360) if (v.ate < Date.now()) fichaG360.delete(k);
+      }
+      return meus;
+    }
 
     // Custos atuais do G360 para os produtos vendidos no período
     const ids = [...new Set(atual.flatMap((p) => (p.itens || []).map((i) => Number(i.produto_id)).filter((n) => Number.isSafeInteger(n) && n > 0)))].slice(0, 500);
@@ -84,7 +146,6 @@ Deno.serve(async (req) => {
       if (pagina * 50 >= total) break;
     }
 
-    const { data: acessos } = await admin.from("portal_acessos").select("comprador_codigo, nome, ultimo_em").eq("loja", LOJA);
     const nomes = new Map<number, string | null>((acessos ?? []).map((a) => [Number(a.comprador_codigo), (a.nome as string) ?? null]));
 
     // Agregações
@@ -123,9 +184,10 @@ Deno.serve(async (req) => {
 
     return res(200, { dados: {
       dias, inicio: inicio.toISOString(),
+      recorte: ehAdmin ? null : { vendedores: (Array.isArray(dm?.carteira?.vendedores) ? dm.carteira.vendedores : []).map((v: { nome?: unknown }) => String(v?.nome ?? "")).filter(Boolean) },
       valor: r2(valor), pedidos: atual.length, ticket: atual.length ? r2(valor / atual.length) : 0,
       clientes: cli.size,
-      clientes_entraram: (acessos ?? []).filter((a) => a.ultimo_em >= inicio.toISOString()).length,
+      clientes_entraram: acessosMeus.filter((a) => a.ultimo_em >= inicio.toISOString()).length,
       anterior: { valor: r2(valorAnt), pedidos: anterior.length, clientes: clientesAnt },
       margem: custoVisivel && vendaComCusto > 0 ? { percentual: r2((1 - custoTot / vendaComCusto) * 100), valor: r2(vendaComCusto - custoTot), cobertura: valor > 0 ? r2((vendaComCusto / valor) * 100) : 0 } : null,
       custo_visivel: custoVisivel,
