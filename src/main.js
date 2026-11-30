@@ -14,6 +14,9 @@ import { sessao, aoEncerrar, restaurarSessao } from './estado/sessao.js';
 import { esvaziar } from './estado/carrinho.js';
 import { limparMinhaListaEstado } from './estado/minha-lista.js';
 import { limparCredito } from './estado/credito.js';
+import { limparLimiteOferta, conferirOferta } from './estado/limite-oferta.js';
+import { definirLimitador } from './estado/carrinho.js';
+definirLimitador(conferirOferta);
 import { descartarEnvioDeOutroComprador } from './estado/envio.js';
 import { limparOcorrenciasSessao } from './estado/ocorrencias.js';
 import { liberarFotosDaTela, limparCacheFotos } from './ui/fotos.js';
@@ -139,7 +142,7 @@ function cascaCartao() {
 // Sessão encerrada (401, inatividade, saída): limpa tudo e volta ao início com a mensagem.
 aoEncerrar((motivo, mensagem) => {
   esvaziar();
-  limparMinhaListaEstado(); limparCredito();
+  limparMinhaListaEstado(); limparCredito(); limparLimiteOferta();
   limparLoja(); limparCheckout(); limparListaTela(); limparPedidosTela();
   limparOcorrenciasSessao();
   liberarFotosDaTela(); limparCacheFotos();

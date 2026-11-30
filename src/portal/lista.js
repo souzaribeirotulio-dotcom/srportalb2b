@@ -11,7 +11,7 @@ import { carregarExibicao, apresentar, codigosAtivosPublicos, oculto } from '../
 import { produtosPorIds, consultarHistoricoCompras, listarPedidos, consultarPedido } from '../api/g360.js';
 import { sessao } from '../estado/sessao.js';
 import { carregarIds, removerDaLista, esvaziarLista, ErroLista } from '../estado/minha-lista.js';
-import { adicionar } from '../estado/carrinho.js';
+import { adicionar, avisoOferta } from '../estado/carrinho.js';
 import { normalizarQuantidade, dinheiro, quantidade as qtdBr, dataBr, estimar } from '../ui/formato.js';
 import { ligarFotos, htmlFoto } from '../ui/fotos.js';
 import { mostrarMensagemErro } from '../ui/mensagem.js';
@@ -217,9 +217,10 @@ function mandarParaCarrinho() {
   if (clienteEmAnalise()) { toast(MSG_ANALISE); return false; }
   const { it, erro } = itensEscolhidos();
   if (erro) { toast(`Quantidade inválida em ${erro.slice(0, 40)}.`); return false; }
-  let limite = false;
-  it.forEach((l) => { if (adicionar(l) === 'limite') limite = true; });
+  let limite = false; let oferta = '';
+  it.forEach((l) => { const r = adicionar(l); if (r === 'limite') limite = true; if (r === 'oferta') oferta = avisoOferta(); });
   if (limite) toast('O carrinho aceita até 100 linhas. Alguns itens ficaram de fora.');
+  else if (oferta) toast(oferta);
   else toast(`${it.length} ${it.length === 1 ? 'produto adicionado' : 'produtos adicionados'} ao carrinho`);
   LQ = new Map();
   document.querySelectorAll('#lPanel .lrow.sel').forEach((row) => { row.classList.remove('sel'); const i = row.querySelector('.qty input'); if (i) i.value = ''; const s = row.querySelector('.sub2'); if (s) s.textContent = '—'; });

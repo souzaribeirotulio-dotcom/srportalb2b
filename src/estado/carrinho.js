@@ -17,6 +17,12 @@ const ouvintes = new Set();
 let versao = 0;
 let dono = null; // chave do navegador do comprador logado (null = só em memória)
 let carimbo = 0; // momento (ms) da última mudança feita pelo comprador
+/* Limite por cliente nas ofertas (estado/limite-oferta.js, ligado no main.js para não criar ciclo de import):
+   fn(linhas, produto_id, unidade, quantidadeDaLinha) → null (pode) ou { pode, mensagem }. */
+let limitador = null; let avisoLimite = '';
+export function definirLimitador(fn) { limitador = fn; }
+/** Mensagem do último 'oferta' devolvido por adicionar(). */
+export function avisoOferta() { return avisoLimite; }
 
 function chave(produtoId, unidade) { return `${produtoId}|${unidade ?? ''}`; }
 /** Linhas no formato guardado (sem preço, estoque nem token). */
@@ -80,12 +86,26 @@ export function quantidadeLinhas() { return linhas.size; }
 
 /**
  * Inclui ou soma. linha: { produto_id, unidade (id|null), quantidade (texto), nome, codigo, unidadeNome, precoTexto }.
- * Devolve 'incluido' | 'somado' | 'limite'.
+ * Devolve 'incluido' | 'somado' | 'limite' | 'oferta' (passou do limite por cliente da oferta: entrou só o que cabe, veja avisoOferta()).
  */
 export function adicionar(linha) {
   if (clienteEmAnalise()) return 'analise';
   const k = chave(linha.produto_id, linha.unidade);
   const existente = linhas.get(k);
+  if (limitador) {
+    const nova = existente ? somarQuantidades(existente.quantidade, linha.quantidade) : linha.quantidade;
+    const r = limitador(linhasCarrinho(), linha.produto_id, linha.unidade ?? null, nova);
+    if (r) {
+      avisoLimite = r.mensagem;
+      const atual = existente ? Number(existente.quantidade) : 0;
+      if (!(Number(r.pode) > atual)) return 'oferta';
+      avisoLimite = `${r.regra} Ficaram ${String(r.pode).replace('.', ',')} no carrinho, o máximo que cabe.`;
+      if (existente) { existente.quantidade = r.pode; avisar(); return 'oferta'; }
+      if (linhas.size >= MAX_LINHAS) return 'limite';
+      linhas.set(k, { ...linha, quantidade: r.pode, unidade: linha.unidade ?? null }); avisar();
+      return 'oferta';
+    }
+  }
   if (existente) {
     existente.quantidade = somarQuantidades(existente.quantidade, linha.quantidade);
     if (linha.precoTexto) existente.precoTexto = linha.precoTexto;

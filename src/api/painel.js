@@ -18,8 +18,12 @@ const PRE_URL = PAINEL_URL.replace(/\/painel-g360$/, '/precadastro-g360');
 /** Função precadastro-g360 (Clientes → Carteira do portal): mesmo formato e mesmo login da painel-g360. */
 export function chamarPreCadastro(token, acao, dados = {}) { return chamarPainel(token, acao, dados, PRE_URL); }
 
+const OFE_URL = PAINEL_URL.replace(/\/painel-g360$/, '/ofertas-g360');
+/** Função ofertas-g360 (aba Ofertas: limite por cliente), mesmo formato e mesmo login. */
+export function chamarOfertas(token, acao, dados = {}) { return chamarPainel(token, acao, dados, OFE_URL); }
+
 export async function chamarPainel(token, acao, dados = {}, url = PAINEL_URL) {
-  if (!/\/(painel|precadastro)-g360$/.test(url)) throw new ErroPainel('O painel não está configurado neste site.');
+  if (!/\/(painel|precadastro|ofertas)-g360$/.test(url)) throw new ErroPainel('O painel não está configurado neste site.');
   const controle = new AbortController();
   const relogio = setTimeout(() => controle.abort(), TEMPO_LIMITE_MS);
   let resp;

@@ -7,7 +7,7 @@ const GRUPOS = [
   ['', ['ini']],
   ['Clientes', ['cli', 'acessos', 'visita', 'exe']],
   ['Produtos e preços', ['prod', 'cong', 'mrg', 'neg', 'estoque']],
-  ['Vendas e marketing', ['vendas', 'intel', 'ban', 'wpp', 'souzinha']],
+  ['Vendas e marketing', ['vendas', 'intel', 'ban', 'ofe', 'wpp', 'souzinha']],
   ['Sistema', ['cfg', 'ocor', 'perm']],
 ];
 

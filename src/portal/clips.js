@@ -12,7 +12,7 @@ import { sessao } from '../estado/sessao.js';
 import { apresentar, carregarExibicao, oculto } from '../catalogo/exibicao.js';
 import { $, esc, toast, passoQuantidade } from './comum.js';
 import { podeComprar, htmlPreco, htmlEstoque, opcoesUnidade, linhaCarrinho } from './cartao.js';
-import { adicionar } from '../estado/carrinho.js';
+import { adicionar, avisoOferta } from '../estado/carrinho.js';
 import { normalizarQuantidade } from '../ui/formato.js';
 import { htmlFoto, ligarFotos } from '../ui/fotos.js';
 import { htmlDisponivel, conferir, somar } from './estoque.js';
@@ -214,6 +214,7 @@ export function ligarClips() {
       const r = adicionar(linhaCarrinho(p, '', q));
       if (r === 'analise') { toast(MSG_ANALISE); return; }
       if (r === 'limite') { toast('O carrinho aceita até 100 linhas. Envie este pedido ou remova itens.'); return; }
+      if (r === 'oferta') { toast(avisoOferta()); return; }
       toast(`${r === 'somado' ? 'Quantidade somada' : 'Adicionado'} · ${p.nome.slice(0, 40)}`);
       return;
     }

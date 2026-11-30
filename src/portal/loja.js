@@ -15,7 +15,8 @@ import { buscarLocal, temEstoque, variacoes, corrigirBusca, nomeBate, variacoesM
 import { listarProdutos, buscarProdutos, listarMarcas, produtosPorIds } from '../api/g360.js';
 import { sessao, entrar, sair, trocarSenha, vinculoEmAndamento } from '../estado/sessao.js';
 import { iniciarCarrinhoNuvem, sincronizarCarrinho } from '../estado/carrinho-nuvem.js';
-import { adicionar, linhasCarrinho, alterarQuantidade, remover, aoMudarCarrinho, quantidadeLinhas, linhasSemPrecoAtual, atualizarLinha } from '../estado/carrinho.js';
+import { adicionar, linhasCarrinho, alterarQuantidade, remover, aoMudarCarrinho, quantidadeLinhas, linhasSemPrecoAtual, atualizarLinha, avisoOferta } from '../estado/carrinho.js';
+import { conferirOferta, excessosOferta, prepararLimiteOferta } from '../estado/limite-oferta.js';
 import { carregarIds, incluirNaLista, removerDaLista, idsCarregados } from '../estado/minha-lista.js';
 import { normalizarQuantidade, dinheiro, estimar } from '../ui/formato.js';
 import { ligarTrocaFotos, ligarFotos, liberarFotosDaTela, htmlFoto } from '../ui/fotos.js';
@@ -198,6 +199,7 @@ export function mostrarLoja(contexto, rota, params = [], estado = {}) {
   document.querySelector('header nav').style.display = rota === 'cat' ? '' : 'none';
   if (rota !== 'cat') document.body.classList.remove('com-dep');
   desenharTopo();
+  if (sessao.ativa) prepararLimiteOferta().then(() => { if ($('drawer')?.classList.contains('open')) desenharCarrinho(); }).catch(() => {});
   atualizarCarrinhoGuardado(); // F5 em qualquer página (Minha Lista, Pedidos…): carrinho guardado ganha preço e foto do momento
   window.scrollTo(0, 0);
   if (estado.aviso === 'sessao_encerrada' || estado.aviso === 'entre') {
@@ -951,6 +953,7 @@ async function cliqueCartao(e) {
     const r = adicionar(linhaCarrinho(p, card.dataset.un, q));
     if (r === 'analise') { toast(MSG_ANALISE); return; }
     if (r === 'limite') { toast('O carrinho aceita até 100 linhas. Envie este pedido ou remova itens.'); return; }
+      if (r === 'oferta') { toast(avisoOferta()); return; }
     campo.value = '1';
     toast(`${r === 'somado' ? 'Quantidade somada' : 'Adicionado'} · ${p.nome.slice(0, 40)}${p.nome.length > 40 ? '…' : ''}`);
     return;
@@ -994,6 +997,10 @@ function desenharCarrinho() {
         <div class="qty" style="margin-top:6px;width:max-content"><button type="button" data-d="-1" aria-label="Diminuir">−</button><input type="text" inputmode="decimal" value="${esc(String(l.quantidade).replace('.', ','))}" maxlength="13" aria-label="Quantidade"><button type="button" data-d="1" aria-label="Aumentar">+</button></div></div>
       <div class="r">${l.precoTexto ? esc(dinheiro(estimar([l]).total)) : (l.semPrecoAtual ? '<small class="hint">atualizando…</small>' : '—')}<br><button type="button" class="x">Remover</button></div></div>`).join('')
     : '<div class="empty2">Seu carrinho está vazio.</div>';
+  // Limite por cliente da oferta: avisa na linha (o fechamento não deixa enviar acima do limite).
+  for (const x of excessosOferta(it)) {
+    $('dBody').querySelectorAll(`.ci[data-k^="${x.produto_id}|"] .n`).forEach((n) => n.insertAdjacentHTML('beforeend', `<p class="rv-aviso bad lim-oferta" style="margin:6px 0 0">${esc(x.mensagem)}</p>`));
+  }
   const est = estimar(it);
   $('dTot').textContent = dinheiro(est.total);
   const rot = document.querySelector('.df .t span'); if (rot) rot.textContent = 'Total estimado';
@@ -1009,6 +1016,7 @@ function desenharCarrinho() {
 
 /** No carrinho: com a loja bloqueando venda sem estoque, a linha não passa do disponível guardado ao adicionar. */
 function limiteLinha(pid, uni, q) {
+  const oferta = conferirOferta(linhasCarrinho(), pid, uni || null, q); if (oferta) return oferta.mensagem;
   if (sessao.loja?.bloqueia_sem_estoque !== true) return null;
   const l = linhasCarrinho().find((x) => Number(x.produto_id) === pid && String(x.unidade ?? '') === String(uni || ''));
   if (!l || l.disponivel === null || l.disponivel === undefined) return null;

@@ -22,6 +22,7 @@ import { podeConvidar, montarConvite } from '../ui/oferta-avisos.js';
 import { avisarEvento } from '../api/push.js';
 import { linhaPromoRevisao, ofertaValendo } from './promocao.js';
 import { meuCredito, condicaoAPrazo, bloqueioCredito } from '../estado/credito.js';
+import { prepararLimiteOferta, excessosOferta, pedidoFeitoOferta } from '../estado/limite-oferta.js';
 import { pagamentoDisponivel, criarPagamento, situacaoPagamentos, vincularPagamento, falhaPagamento, condicaoPermitePagarAgora } from '../api/pagamentos.js';
 
 const escolha = { modalidade: null, endereco_id: null, condicao_id: null, observacao: '' };
@@ -79,6 +80,7 @@ export async function abrirCheckout(contexto) {
   // "Pagar agora" (Mercado Pago): a consulta corre junto; sem resposta, o pedido segue como sempre.
   pagamentoDisponivel(sessao.token).then((c) => { cfgPag = c; if (revisaoValida() && $('cResumo')) desenharResumo(); });
   meuCredito().then((c) => { credito = c; if (revisaoValida() && $('cResumo')) desenharResumo(); });
+  prepararLimiteOferta().then(() => { if (revisaoValida() && $('cResumo')) desenharResumo(); }).catch(() => {});
   try {
     const dados = await consultarOpcoes(sessao.token);
     // Condições que a equipe escondeu no painel (para todos ou só para este cliente). O G360 continua decidindo o que é liberado.
@@ -186,6 +188,9 @@ async function revisar() {
   }
 }
 
+/** Produtos acima do limite por cliente da oferta (painel → Ofertas). */
+function travaOferta() { return excessosOferta(linhasCarrinho()); }
+
 /** Compra a prazo fora do limite do portal (ou com título vencido): o aviso e o motivo, senão null. */
 function travaCredito() {
   const r = revisao?.dados; if (!r) return null;
@@ -213,6 +218,7 @@ function desenharResumo() {
       : r.pagamento?.parcelas_a_definir ? '<div class="hint">Parcelas definidas depois pela Souza Ribeiro.</div>' : ''}
     ${r.credito?.situacao ? `<div class="rv-aviso ${r.credito.situacao === 'liberado' ? '' : 'bad'}"><b>${esc(CREDITO[r.credito.situacao] || '')}</b>${r.credito.mensagem ? ` — ${esc(r.credito.mensagem)}` : ''}</div>` : ''}
     ${travaCredito() ? `<div class="rv-aviso bad"><b>Limite para compra a prazo</b> — ${esc(travaCredito().texto)}</div>` : ''}
+    ${travaOferta().map((x) => `<div class="rv-aviso bad lim-oferta"><b>${esc(x.nome || 'Produto em oferta')}</b> — ${esc(x.mensagem)} Ajuste a quantidade no carrinho.</div>`).join('')}
     ${htmlPendencias(r.pendencias)}
     ${bloqueado ? '<div class="rv-aviso bad">Seu cadastro está com compras bloqueadas: não é possível enviar o pedido.</div>' : ''}
     ${!r.pode_enviar && !bloqueado ? `<div class="hint">${soFornecedor ? 'Essa pendência depende da Souza Ribeiro. Escolha outra opção (por exemplo, Retirada) ou fale com o seu vendedor.' : 'Ajuste o que está indicado acima: a revisão é refeita sozinha.'}</div>` : ''}`;
@@ -229,7 +235,7 @@ function desenharResumo() {
     caixaPagar.querySelectorAll('input[name=qp]').forEach((x) => x.onchange = () => { pagar = x.value; rotuloBotao(); });
   }
   rotuloBotao();
-  const ok = $('cOk'); if (ok) ok.disabled = !(r.pode_enviar && !bloqueado && !semCondicao && revisaoValida() && !travaCredito());
+  const ok = $('cOk'); if (ok) ok.disabled = !(r.pode_enviar && !bloqueado && !semCondicao && revisaoValida() && !travaCredito() && !travaOferta().length);
 }
 
 /** "Pagar agora" só com o recurso ligado, total fechado (sem frete a combinar) e condição Pix / crédito / débito à vista. */
@@ -271,7 +277,7 @@ async function irParaPagamento() {
 }
 
 async function enviar() {
-  if (!revisaoValida() || !revisao.dados.pode_enviar || sessao.comprador?.compra_bloqueada || travaCredito()) return;
+  if (!revisaoValida() || !revisao.dados.pode_enviar || sessao.comprador?.compra_bloqueada || travaCredito() || travaOferta().length) return;
   if (opcoes?.pagamento?.exigido !== 'nenhum' && opcoes?.pagamento?.escondidasTodas) return;
   if (pagar === 'agora' && podePagarAgora()) { irParaPagamento(); return; }
   const corpo = { ...revisao.corpo, assinatura: revisao.dados.assinatura };
@@ -346,6 +352,7 @@ async function rodarEnvio(opcoesEnvio = {}) {
 
 function sucesso(p) {
   registrarPedido(p);
+  pedidoFeitoOferta();
   // O fechamento é longo e a pessoa rola até o botão Enviar. No iPhone, trocar o conteúdo de uma caixa
   // rolada para baixo por um conteúdo curto deixava a caixa em branco: volta ao topo antes e depois.
   const caixa = $('chkBox'); caixa.scrollTop = 0;

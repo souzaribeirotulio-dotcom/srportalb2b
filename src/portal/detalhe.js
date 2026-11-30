@@ -4,7 +4,7 @@
 import { MSG_ANALISE } from '../estado/analise.js';
 import { esc, toast, abrirModal, fecharModal, passoQuantidade } from './comum.js';
 import { podeComprar, htmlPreco, htmlEstoque, htmlUnidades, opcoesUnidade, unidadeEscolhida, linhaCarrinho } from './cartao.js';
-import { adicionar } from '../estado/carrinho.js';
+import { adicionar, avisoOferta } from '../estado/carrinho.js';
 import { normalizarQuantidade } from '../ui/formato.js';
 import { ligarFotos } from '../ui/fotos.js';
 import { registro } from '../catalogo/exibicao.js';
@@ -103,6 +103,7 @@ export function ligarDetalhe() {
       const r = adicionar(linhaCarrinho(atual.p, atual.un, q));
       if (r === 'analise') { toast(MSG_ANALISE); return; }
       if (r === 'limite') { toast('O carrinho aceita até 100 linhas. Envie este pedido ou remova itens.'); return; }
+      if (r === 'oferta') { toast(avisoOferta()); return; }
       toast(`${r === 'somado' ? 'Quantidade somada' : 'Adicionado ao carrinho'} · ${atual.p.nome.slice(0, 40)}`);
       fechar(); return;
     }
