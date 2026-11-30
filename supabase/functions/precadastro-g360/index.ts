@@ -34,7 +34,7 @@ async function resumo(t: string): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t))), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-type Operador = { ate: number; codigo: number; vendedores: string[] };
+type Operador = { ate: number; codigo: number; vendedores: string[]; codigos: number[] };
 const operadores = new Map<string, Operador>();
 const normal = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
 /** Operador do token (GET operadores/me): o código e os vendedores da carteira dele no G360.
@@ -51,7 +51,8 @@ async function operador(token: string): Promise<Operador | null> {
   const d = (await r.json())?.dados;
   if (!Number.isSafeInteger(d?.operador?.codigo)) throw new Error("me sem operador");
   const vendedores = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { nome?: unknown }) => normal(String(v?.nome ?? ""))).filter(Boolean);
-  const v = { ate: Date.now() + CONFERENCIA_MS, codigo: d.operador.codigo as number, vendedores };
+  const codigos = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { codigo?: unknown }) => Number(v?.codigo)).filter((n: number) => Number.isSafeInteger(n) && n > 0);
+  const v = { ate: Date.now() + CONFERENCIA_MS, codigo: d.operador.codigo as number, vendedores, codigos };
   operadores.set(h, v);
   if (operadores.size > 500) for (const [k, x] of operadores) if (x.ate < Date.now()) operadores.delete(k);
   return v;
@@ -59,7 +60,8 @@ async function operador(token: string): Promise<Operador | null> {
 
 /* Quem pode o quê (permissões do painel, conferidas aqui e não só escondendo abas):
    - ver a carteira e os preços de um cliente: aba Clientes ("cli"); quem não é administrador do painel
-     ("permissoes") só vê os clientes dos vendedores ligados a ele no G360 (coluna vendedores do lote);
+     ("permissoes") só vê os clientes cujo vendedor do cadastro no G360 é um dos vendedores ligados a ele
+     (GET operadores/me -> carteira.vendedores; vendedor do cliente em portal_cliente_vendedor);
    - importar o lote, mudar a configuração e congelar o lote no G360: só o administrador do painel;
    - atualizar um congelado: Preços congelados ("cong"); margem dos congelados: Margens ("mrg") ou "cong". */
 const SO_ADMIN = new Set(["pre_config_salvar", "pre_importar_clientes", "pre_importar_itens", "pre_congelados_pendentes", "pre_congelados_produtos", "pre_congelados_marcar"]);
@@ -67,10 +69,20 @@ const PRECISA: Record<string, string[]> = {
   pre_config_ler: ["cli"], pre_listar: ["cli"], pre_congelados_cliente: ["cli", "cong"],
   pre_congelado_atualizar: ["cong", "visita"], pre_congelados_gravados: ["mrg", "cong"],
 };
-function daCarteira(vendedoresDoCliente: unknown, op: Operador): boolean {
-  const nomes = String(vendedoresDoCliente ?? "").split(",").map((x) => normal(x)).filter(Boolean);
-  return nomes.some((n) => op.vendedores.includes(n));
+
+/** Vendedor do cadastro no G360 de cada cliente (portal_cliente_vendedor, copiado do relatório Carteira do G360).
+ *  Cliente fora da tabela = sem vendedor no cadastro. */
+async function vendedorNoG360(codigos: number[]): Promise<Map<number, number>> {
+  const m = new Map<number, number>();
+  const cods = [...new Set(codigos.filter((c) => Number.isSafeInteger(c) && c > 0))];
+  for (let i = 0; i < cods.length; i += 300) {
+    const { data, error } = await admin.from("portal_cliente_vendedor").select("comprador_codigo, vendedor_codigo").eq("loja", loja).in("comprador_codigo", cods.slice(i, i + 300));
+    if (error) throw error;
+    for (const r of data ?? []) m.set(Number(r.comprador_codigo), Number(r.vendedor_codigo));
+  }
+  return m;
 }
+
 
 const texto = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
@@ -151,9 +163,14 @@ async function executar(acao: string, d: Record<string, unknown>, op: Operador, 
     const { data: peds } = await admin.from("portal_eventos").select("comprador_codigo, valor").eq("loja", loja).eq("tipo", "pedido").limit(20000);
     const porCod = new Map<number, { pedidos: number; valor: number }>();
     for (const p of peds ?? []) { const c = Number(p.comprador_codigo); const r = porCod.get(c) ?? { pedidos: 0, valor: 0 }; r.pedidos++; r.valor = Math.round((r.valor + Number(p.valor || 0)) * 100) / 100; porCod.set(c, r); }
-    const visiveis = admin_ ? linhas : linhas.filter((l) => daCarteira(l.vendedores, op));
+    let visiveis = linhas;
+    if (!admin_) {
+      const vend = await vendedorNoG360(linhas.map((l) => Number(l.comprador_codigo)));
+      visiveis = linhas.filter((l) => op.codigos.includes(vend.get(Number(l.comprador_codigo)) ?? 0));
+    }
+    const { data: cfg } = await admin.from("portal_config").select("vendedores_g360_em").eq("loja", loja).maybeSingle();
     return [200, { dados: visiveis.map((l) => ({ ...l, tipo: String(l.documento ?? "").length === 11 ? "CPF" : "CNPJ", ...(porCod.get(Number(l.comprador_codigo)) ?? { pedidos: 0, valor: 0 }) })),
-      recorte: admin_ ? null : { vendedores: op.vendedores, total: linhas.length } }];
+      recorte: admin_ ? null : { vendedores: op.vendedores, total: linhas.length }, vendedores_g360_em: cfg?.vendedores_g360_em ?? null }];
   }
   if (acao === "pre_congelados_pendentes") {
     const limite = Math.min(500, Math.max(1, Math.trunc(Number(d.limite) || 200)));
@@ -236,8 +253,8 @@ async function executar(acao: string, d: Record<string, unknown>, op: Operador, 
     const comprador = Number(d.comprador);
     if (!Number.isSafeInteger(comprador) || comprador <= 0) return [400, { mensagem: "Cliente inválido." }];
     if (!admin_) {
-      const { data: cli } = await admin.from("portal_pre_cadastro").select("vendedores").eq("loja", loja).eq("comprador_codigo", comprador).maybeSingle();
-      if (cli && !daCarteira(cli.vendedores, op)) return [403, { mensagem: "Este cliente não é da sua carteira." }];
+      const vend = await vendedorNoG360([comprador]);
+      if (!op.codigos.includes(vend.get(comprador) ?? 0)) return [403, { mensagem: "Este cliente não é da sua carteira." }];
     }
     const { data, error } = await admin.from("portal_pre_congelados").select("produto_id, sku, unidade_venda, valor, inicio, fim, data_venda, nf_origem, situacao, obs").eq("loja", loja).eq("comprador_codigo", comprador).order("sku").limit(2000);
     if (error) throw error;

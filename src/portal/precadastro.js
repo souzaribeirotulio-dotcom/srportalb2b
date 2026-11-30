@@ -55,7 +55,7 @@ export function desenharPreCadastro(o) {
     alvo.innerHTML = '<div class="empty2">Carregando a carteira…</div>';
     try {
       const [r, c] = await Promise.all([o.pre('pre_listar'), o.pre('pre_config_ler').catch(() => null)]);
-      st.lista = r.dados || []; st.cfg = c?.dados || null; st.recorte = r.recorte || null;
+      st.lista = r.dados || []; st.cfg = c?.dados || null; st.recorte = r.recorte || null; st.vendG360 = r.vendedores_g360_em || null;
     } catch (e) { alvo.innerHTML = `<div class="empty2">${esc(e.message)}</div>`; return; }
     pintar();
   }
@@ -71,7 +71,7 @@ export function desenharPreCadastro(o) {
     // Vendedor (não é administrador do painel): a função já mandou só os clientes da carteira dele no G360.
     const rec = st.recorte; const adm = !rec;
     const notaRecorte = rec ? `<div class="hint" style="margin:6px 0 0">${rec.vendedores.length
-      ? `Mostrando só os clientes de <b>${esc(rec.vendedores.join(', '))}</b> (vendedores ligados ao seu usuário no G360).`
+      ? `Mostrando só os clientes que têm <b>${esc(rec.vendedores.join(', '))}</b> como vendedor no cadastro do G360${st.vendG360 ? ` (vendedores conferidos em ${esc(new Date(st.vendG360).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))})` : ''}.`
       : 'Seu usuário não está ligado a nenhum vendedor no G360, então nenhum cliente aparece aqui. Peça ao administrador para ligar o seu usuário ao seu vendedor no G360.'}</div>` : '';
     alvo.innerHTML = `<div class="panel" style="margin:12px 16px;padding:14px 16px">
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:16px">👥 Carteira do portal</b>

@@ -37,7 +37,7 @@ async function resumo(t: string): Promise<string> {
 
 /* O operador vem sempre de GET operadores/me com o token dele (nunca do navegador): código e
    vendedores da carteira no G360. Guardado por até 1 minuto pelo resumo do token, nunca pelo token. */
-type Operador = { ate: number; codigo: number; vendedores: string[] };
+type Operador = { ate: number; codigo: number; vendedores: string[]; codigos: number[] };
 const operadores = new Map<string, Operador>();
 const normal = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
 /** null = sessão encerrada; lança se a API não respondeu. */
@@ -53,7 +53,8 @@ async function operador(token: string): Promise<Operador | null> {
   const d = (await r.json())?.dados;
   if (!Number.isSafeInteger(d?.operador?.codigo)) throw new Error("me sem operador");
   const vendedores = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { nome?: unknown }) => normal(String(v?.nome ?? ""))).filter(Boolean);
-  const v = { ate: Date.now() + CONFERENCIA_MS, codigo: d.operador.codigo as number, vendedores };
+  const codigos = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { codigo?: unknown }) => Number(v?.codigo)).filter((n: number) => Number.isSafeInteger(n) && n > 0);
+  const v = { ate: Date.now() + CONFERENCIA_MS, codigo: d.operador.codigo as number, vendedores, codigos };
   operadores.set(h, v);
   if (operadores.size > 500) for (const [k, x] of operadores) if (x.ate < Date.now()) operadores.delete(k);
   return v;
@@ -66,9 +67,30 @@ function vendedorDoOperador(vendedor: unknown, op: Operador): boolean {
   if (!v) return false;
   return op.vendedores.some((n) => n === v || n.split(" ")[0] === v || n.startsWith(v + " "));
 }
-/** Ficha que o vendedor (não administrador) pode ver: do vendedor dele ou criada por ele no painel. */
-const fichaDele = (k: { vendedor?: unknown; criado_por_operador?: unknown }, op: Operador) =>
-  Number(k.criado_por_operador) === op.codigo || vendedorDoOperador(k.vendedor, op);
+/** Ficha que o vendedor (não administrador) pode ver: criada por ele no painel; com cliente no G360, se o
+ *  vendedor do cadastro no G360 é dele; sem cliente no G360 ainda, se o campo Vendedor da ficha é ele. */
+type Ficha = { vendedor?: unknown; criado_por_operador?: unknown; codigo_g360?: unknown };
+const fichaDele = (k: Ficha, op: Operador, vend: Map<number, number>) => {
+  if (Number(k.criado_por_operador) === op.codigo) return true;
+  const c = Number(k.codigo_g360);
+  if (Number.isSafeInteger(c) && c > 0) return op.codigos.includes(vend.get(c) ?? 0);
+  return vendedorDoOperador(k.vendedor, op);
+};
+const vendDasFichas = (fs: Ficha[]) => vendedorNoG360(fs.map((f) => Number(f.codigo_g360)));
+
+/** Vendedor do cadastro no G360 de cada cliente (portal_cliente_vendedor, copiado do relatório Carteira do G360).
+ *  Cliente fora da tabela = sem vendedor no cadastro. */
+async function vendedorNoG360(codigos: number[]): Promise<Map<number, number>> {
+  const m = new Map<number, number>();
+  const cods = [...new Set(codigos.filter((c) => Number.isSafeInteger(c) && c > 0))];
+  for (let i = 0; i < cods.length; i += 300) {
+    const { data, error } = await admin.from("portal_cliente_vendedor").select("comprador_codigo, vendedor_codigo").eq("loja", loja).in("comprador_codigo", cods.slice(i, i + 300));
+    if (error) throw error;
+    for (const r of data ?? []) m.set(Number(r.comprador_codigo), Number(r.vendedor_codigo));
+  }
+  return m;
+}
+
 
 /* Permissões do painel conferidas aqui também (não só escondendo as abas). O administrador do
    painel ("permissoes") pode tudo. Ações sem linha aqui seguem liberadas a qualquer operador. */
@@ -89,9 +111,9 @@ const SITUACOES = new Set(["pendente", "aprovado", "recusado"]);
 const texto = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 async function podeFicha(id: string, op: Operador): Promise<boolean> {
-  const { data, error } = await admin.from("portal_cadastros").select("vendedor, criado_por_operador").eq("id", id).eq("loja", loja).maybeSingle();
+  const { data, error } = await admin.from("portal_cadastros").select("vendedor, criado_por_operador, codigo_g360").eq("id", id).eq("loja", loja).maybeSingle();
   if (error) throw error;
-  return !!data && fichaDele(data, op);
+  return !!data && fichaDele(data, op, await vendDasFichas([data]));
 }
 
 async function executar(acao: string, d: Record<string, unknown>, token: string, op: Operador, ehAdmin: boolean): Promise<[number, unknown]> {
@@ -101,7 +123,8 @@ async function executar(acao: string, d: Record<string, unknown>, token: string,
     if (error) throw error;
     // Quem não é administrador do painel vê só as fichas do vendedor dele ou criadas por ele.
     if (ehAdmin) return [200, { dados: data, recorte: null }];
-    return [200, { dados: (data ?? []).filter((k) => fichaDele(k, op)), recorte: { vendedores: op.vendedores } }];
+    const vend = await vendDasFichas(data ?? []);
+    return [200, { dados: (data ?? []).filter((k) => fichaDele(k, op, vend)), recorte: { vendedores: op.vendedores } }];
   }
   if (acao === "cadastro_decidir") {
     const id = texto(d.id, 40); const status = texto(d.status, 12);
@@ -122,9 +145,9 @@ async function executar(acao: string, d: Record<string, unknown>, token: string,
     // Só vincula se a ficha do G360, lida com o token do operador, tiver o mesmo documento.
     const id = texto(d.id, 40); const codigo = Number(d.codigo_g360);
     if (!/^[0-9a-f-]{36}$/.test(id) || !(Number.isSafeInteger(codigo) && codigo > 0)) return [400, { mensagem: "Dados inválidos." }];
-    const { data: k, error: e0 } = await admin.from("portal_cadastros").select("id, documento, vendedor, criado_por_operador").eq("id", id).eq("loja", loja).maybeSingle();
+    const { data: k, error: e0 } = await admin.from("portal_cadastros").select("id, documento, vendedor, criado_por_operador, codigo_g360").eq("id", id).eq("loja", loja).maybeSingle();
     if (e0) throw e0;
-    if (!k || (!ehAdmin && !fichaDele(k, op))) return [404, { mensagem: "Cadastro não encontrado." }];
+    if (!k || (!ehAdmin && !fichaDele(k, op, await vendDasFichas([k])))) return [404, { mensagem: "Cadastro não encontrado." }];
     const r = await fetch(`${api.href.replace(/\/$/, "")}/b2b/v1/lojas/${loja}/operadores/clientes/${codigo}`, {
       headers: { Authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(15_000),
     });
@@ -180,10 +203,10 @@ async function executar(acao: string, d: Record<string, unknown>, token: string,
     if (ficha.uf && !/^[A-Z]{2}$/.test(ficha.uf)) return [400, { mensagem: "UF com 2 letras." }];
     // Mesmo CNPJ em outra ficha: devolve a existente em vez de duplicar.
     if (!ehAdmin && ficha.vendedor && !vendedorDoOperador(ficha.vendedor, op)) return [403, { mensagem: "Escolha um vendedor da sua carteira no G360." }];
-    const { data: igual, error: e0 } = await admin.from("portal_cadastros").select("id, vendedor, criado_por_operador").eq("loja", loja).eq("documento", documento).limit(1);
+    const { data: igual, error: e0 } = await admin.from("portal_cadastros").select("id, vendedor, criado_por_operador, codigo_g360").eq("loja", loja).eq("documento", documento).limit(1);
     if (e0) throw e0;
     if (igual?.length && igual[0].id !== id) {
-      if (!ehAdmin && !fichaDele(igual[0], op)) return [409, { mensagem: "Este documento já tem ficha no portal, de outro vendedor. Fale com o administrador do painel." }];
+      if (!ehAdmin && !fichaDele(igual[0], op, await vendDasFichas([igual[0]]))) return [409, { mensagem: "Este documento já tem ficha no portal, de outro vendedor. Fale com o administrador do painel." }];
       return [409, { mensagem: "Já existe uma ficha com este CNPJ. Abrimos a ficha existente.", id: igual[0].id }];
     }
     if (id) {
