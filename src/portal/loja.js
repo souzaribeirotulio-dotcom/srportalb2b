@@ -26,7 +26,7 @@ import { htmlCartao, htmlPreco, unidadeEscolhida, linhaCarrinho } from './cartao
 import { abrirDetalhe, ligarDetalhe } from './detalhe.js';
 import { iniciarSouzinha } from './souzinha.js';
 import { resultadoPublico, htmlCartaoPublico, marcasPublicas, limparVisitante } from './visitante.js';
-import { abrirCheckout } from './checkout.js';
+import { abrirCheckout, retomarPagamentos } from './checkout.js';
 import { desenharMinhaLista } from './lista.js';
 import { desenharPedidos } from './pedidos.js';
 import { desenharClips, ligarClips, pausarClips, carregarClips, clipDoProduto, urlClip } from './clips.js';
@@ -213,6 +213,8 @@ export function mostrarLoja(contexto, rota, params = [], estado = {}) {
   }
   if (rota === 'lista') desenharMinhaLista(ctx);
   if (rota === 'ped') { desenharPedidos(ctx, params[0]); desenharMinhasNegociacoes(); }
+  // Volta do Mercado Pago (?pagamento=) ou pagamento aprovado sem pedido: conclui o envio.
+  if (sessao.ativa) retomarPagamentos(ctx);
   if (rota === 'clips') desenharClips(estado.clip || null, opcoesClips());
   if (estado.abrirCarrinho) exigirLogin(abrirCarrinho);
   if (estado.abrirConta && sessao.ativa) abrirConta();

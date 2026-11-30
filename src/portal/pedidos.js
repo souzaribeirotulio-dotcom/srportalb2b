@@ -23,11 +23,19 @@ function htmlAndamento(a) {
   else if ((a.etapa === 'nova_tentativa' || a.etapa === 'aguardando_saida') && a.data) det = ` · previsto para ${esc(dataBr(a.data))}`;
   return `<div class="m ent-and ent-${esc(a.etapa)}">${ICONE[a.etapa] || '📦'} <b>${esc(a.titulo)}</b>${det}${a.nf ? ` · NF ${esc(a.nf)}` : ''}</div>`;
 }
+const TIPO_PAG = { bank_transfer: 'Pix', credit_card: 'cartão de crédito', debit_card: 'cartão de débito', account_money: 'saldo do Mercado Pago' };
+function htmlPago(g) {
+  if (g.status === 'estornado') return '<div class="m ent-and ent-pago-x">↩️ <b>Pagamento devolvido</b> pelo Mercado Pago</div>';
+  return `<div class="m ent-and ent-pago">✅ <b>Pago</b> pelo Mercado Pago${TIPO_PAG[g.tipo] ? ` · ${esc(TIPO_PAG[g.tipo])}` : ''}</div>`;
+}
 async function mostrarAndamento(painel, ids) {
   const and = await andamentoDosPedidos(sessao.token, ids);
   for (const [id, a] of Object.entries(and)) {
     const alvo = painel.querySelector(`.ped[data-id="${Number(id)}"] > div:first-child`);
-    if (alvo && a && a.titulo) { alvo.querySelector('.ent-and')?.remove(); alvo.insertAdjacentHTML('beforeend', htmlAndamento(a)); }
+    if (!alvo || !a) continue;
+    alvo.querySelectorAll('.ent-and').forEach((x) => x.remove());
+    if (a.titulo) alvo.insertAdjacentHTML('beforeend', htmlAndamento(a));
+    if (a.pagamento) alvo.insertAdjacentHTML('beforeend', htmlPago(a.pagamento));
   }
 }
 

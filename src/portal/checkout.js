@@ -21,6 +21,7 @@ import { formularioEndereco } from './endereco.js';
 import { podeConvidar, montarConvite } from '../ui/oferta-avisos.js';
 import { avisarEvento } from '../api/push.js';
 import { linhaPromoRevisao, ofertaValendo } from './promocao.js';
+import { pagamentoDisponivel, criarPagamento, situacaoPagamentos, vincularPagamento, falhaPagamento, condicaoPermitePagarAgora } from '../api/pagamentos.js';
 
 const escolha = { modalidade: null, endereco_id: null, condicao_id: null, observacao: '' };
 let opcoes = null;
@@ -28,6 +29,9 @@ let revisao = null;      // { versao, chave, dados, requestId, corpo }
 let pendente = null;     // intenção de envio em curso
 let ctx = null;
 let ocupado = false;
+// Pagamento pelo Mercado Pago: 'entrega' (como sempre) ou 'agora' (o pedido só vai ao G360 depois do pagamento aprovado).
+let pagar = 'entrega';
+let cfgPag = null; // resposta de pagamentoDisponivel
 
 const ROTULO = { usuario: 'Para você ajustar', fornecedor: 'Depende da Souza Ribeiro', tentar_de_novo: 'Tente de novo em instantes', integracao: 'Erro no portal' };
 const FRETE = { definido: 'Frete', gratis: 'Frete grátis', a_combinar: 'Frete a combinar', nao_aplicavel: 'Retirada: sem frete' };
@@ -35,7 +39,7 @@ const CREDITO = { liberado: 'Crédito liberado', aviso: 'Atenção ao crédito',
 
 export function limparCheckout() {
   Object.assign(escolha, { modalidade: null, endereco_id: null, condicao_id: null, observacao: '' });
-  opcoes = null; revisao = null; pendente = null;
+  opcoes = null; revisao = null; pendente = null; pagar = 'entrega'; cfgPag = null; retomadaFeita = false;
 }
 
 const chaveEscolha = () => JSON.stringify(escolha);
@@ -70,6 +74,8 @@ export async function abrirCheckout(contexto) {
   }
   if (!linhasCarrinho().length) { box.innerHTML = `${cabecalho()}<div class="empty2">Seu carrinho está vazio.</div><div class="act"><button type="button" class="btn sec" id="cX">Voltar</button></div>`; $('cX').onclick = fechar; return; }
   box.innerHTML = `${cabecalho()}<div class="empty2">Carregando as opções de entrega e pagamento…</div>`;
+  // "Pagar agora" (Mercado Pago): a consulta corre junto; sem resposta, o pedido segue como sempre.
+  pagamentoDisponivel(sessao.token).then((c) => { cfgPag = c; if (revisaoValida() && $('cResumo')) desenharResumo(); });
   try {
     const dados = await consultarOpcoes(sessao.token);
     // Condições que a equipe escondeu no painel (para todos ou só para este cliente). O G360 continua decidindo o que é liberado.
@@ -199,12 +205,49 @@ function desenharResumo() {
     ${bloqueado ? '<div class="rv-aviso bad">Seu cadastro está com compras bloqueadas: não é possível enviar o pedido.</div>' : ''}
     ${!r.pode_enviar && !bloqueado ? `<div class="hint">${soFornecedor ? 'Essa pendência depende da Souza Ribeiro. Escolha outra opção (por exemplo, Retirada) ou fale com o seu vendedor.' : 'Ajuste o que está indicado acima: a revisão é refeita sozinha.'}</div>` : ''}`;
   const semCondicao = opcoes?.pagamento?.exigido !== 'nenhum' && opcoes?.pagamento?.escondidasTodas === true;
+  const podePagar = podePagarAgora();
+  if (!podePagar) pagar = 'entrega';
+  if (podePagar) {
+    $('cResumo').insertAdjacentHTML('beforeend', `<div class="chk-sec" id="cPagar"><label>Quando pagar</label>
+      <div class="pay"><label><input type="radio" name="qp" value="agora" ${pagar === 'agora' ? 'checked' : ''}><span>Pagar agora<small>Pix, cartão de crédito ou débito pelo Mercado Pago. O pedido é enviado assim que o pagamento for aprovado.</small></span></label>
+      <label><input type="radio" name="qp" value="entrega" ${pagar === 'entrega' ? 'checked' : ''}><span>Pagar na entrega<small>Você paga quando receber o pedido.</small></span></label></div></div>`);
+    $('cResumo').querySelectorAll('input[name=qp]').forEach((x) => x.onchange = () => { pagar = x.value; rotuloBotao(); });
+  }
+  rotuloBotao();
   const ok = $('cOk'); if (ok) ok.disabled = !(r.pode_enviar && !bloqueado && !semCondicao && revisaoValida());
+}
+
+/** "Pagar agora" só com o recurso ligado, total fechado (sem frete a combinar) e condição Pix / crédito / débito à vista. */
+function podePagarAgora() {
+  const r = revisao?.dados;
+  if (!cfgPag?.disponivel || !r || !r.pode_enviar || !r.total_fechado || r.frete?.situacao === 'a_combinar') return false;
+  const cond = (opcoes?.pagamento?.condicoes || []).find((c) => Number(c.id) === Number(r.pagamento?.condicao_id ?? escolha.condicao_id));
+  return condicaoPermitePagarAgora(cond, cfgPag.condicoes_ids || []);
+}
+function rotuloBotao() { const ok = $('cOk'); if (ok && !ocupado) ok.textContent = pagar === 'agora' && podePagarAgora() ? 'Ir para o pagamento' : 'Confirmar pedido'; }
+
+/** Pagar agora: a função refaz a revisão no G360 e cria o link com o total dele; o pedido só vai depois do pagamento. */
+async function irParaPagamento() {
+  const alvo = $('cEnvio'); if (!alvo) return;
+  travar(true);
+  alvo.innerHTML = '<div class="rv-aviso">Abrindo o pagamento no Mercado Pago…</div>';
+  try {
+    const r = await criarPagamento(sessao.token, revisao.corpo);
+    if (!r.checkout_url || !/^https:\/\/([a-z0-9-]+\.)*(mercadopago\.com(\.br)?|mercadolivre\.com\.br|mpago\.la)\//.test(r.checkout_url)) throw new Error('Não foi possível abrir o pagamento agora.');
+    alvo.innerHTML = '<div class="rv-aviso">Indo para o Mercado Pago… Depois de pagar, você volta para cá e o pedido é enviado.</div>';
+    location.assign(r.checkout_url);
+  } catch (e) {
+    ocupado = false; travar(false);
+    if (e?.status === 401) { alvo.innerHTML = '<div class="rv-aviso bad">Sua sessão terminou. Entre novamente.</div>'; return; }
+    alvo.innerHTML = `<div class="rv-aviso bad"><b>O pagamento não abriu.</b> ${esc(e?.message || '')} Você pode tentar de novo ou escolher Pagar na entrega.</div>`;
+    if (revisaoValida()) desenharResumo();
+  }
 }
 
 async function enviar() {
   if (!revisaoValida() || !revisao.dados.pode_enviar || sessao.comprador?.compra_bloqueada) return;
   if (opcoes?.pagamento?.exigido !== 'nenhum' && opcoes?.pagamento?.escondidasTodas) return;
+  if (pagar === 'agora' && podePagarAgora()) { irParaPagamento(); return; }
   const corpo = { ...revisao.corpo, assinatura: revisao.dados.assinatura };
   const semAss = (c) => { const { assinatura, ...resto } = c; void assinatura; return JSON.stringify(resto); };
   // Mesmo carrinho depois de REVISAO_ALTERADA: mesma chave, assinatura nova. Carrinho diferente: chave nova.
@@ -293,4 +336,90 @@ function sucesso(p) {
   }).catch(() => { /* sem convite */ });
   $('okP').onclick = () => { fecharModal('mChk'); ctx.ir(`/pedidos/${p.id}`); };
   $('okC').onclick = () => { fecharModal('mChk'); ctx.ir('/catalogo'); };
+}
+
+/* ---------------- volta do Mercado Pago e pagamentos sem pedido ----------------
+   Com o pagamento aprovado, o pedido vai ao G360 com o corpo e a chave guardados na criação do pagamento
+   (mesma matriz de envio, sem duplicar). Se o cliente fechou a página antes, isso acontece na próxima
+   vez que ele abrir o portal. */
+let retomadaFeita = false;
+const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const TIPO_PAG = { bank_transfer: 'Pix', credit_card: 'cartão de crédito', debit_card: 'cartão de débito', account_money: 'saldo do Mercado Pago' };
+
+export async function retomarPagamentos(contexto) {
+  const u = new URL(location.href);
+  const id = u.searchParams.get('pagamento');
+  if (id) { u.searchParams.delete('pagamento'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); }
+  else if (retomadaFeita) return;
+  retomadaFeita = true;
+  if (!sessao.ativa || !(await pagamentoDisponivel(sessao.token)).disponivel) return;
+  let lista;
+  try { lista = await situacaoPagamentos(sessao.token, id && /^[0-9a-f-]{36}$/i.test(id) ? id : null); } catch { return; }
+  const pago = lista.find((p) => p.status === 'pago' && !p.pedido_id && p.corpo && p.chave);
+  if (pago) { ctx = contexto; concluirPago(pago); return; }
+  if (!id) return; // sem voltar do Mercado Pago, não abre nada
+  const p = lista[0]; if (!p) return;
+  ctx = contexto;
+  acompanhar(p);
+}
+
+function caixaPagamento(html) {
+  abrirModal('mChk');
+  $('chkBox').innerHTML = `<h3>Pagamento do pedido</h3>${html}`;
+}
+
+async function acompanhar(p) {
+  if (p.pedido_id) { caixaPagamento(`<div class="rv-aviso"><b>Pagamento aprovado.</b> O pedido já foi enviado.</div><div class="act"><button type="button" class="btn pri" id="pgVer">Ver meus pedidos</button></div>`); $('pgVer').onclick = () => { fecharModal('mChk'); ctx.ir(`/pedidos/${p.pedido_id}`); }; return; }
+  if (p.status === 'cancelado' || p.status === 'estornado') {
+    caixaPagamento(`<div class="rv-aviso bad"><b>O pagamento não foi concluído.</b> Nenhum pedido foi enviado. Você pode tentar de novo pelo carrinho ou escolher Pagar na entrega.</div><div class="act"><button type="button" class="btn pri" id="pgF">Fechar</button></div>`);
+    $('pgF').onclick = () => fecharModal('mChk'); return;
+  }
+  caixaPagamento('<div class="rv-aviso">Conferindo o seu pagamento com o Mercado Pago…</div>');
+  // Pix e cartão costumam confirmar em segundos: confere por até 1 minuto e meio.
+  for (let i = 0; i < 18; i++) {
+    let atual;
+    try { atual = (await situacaoPagamentos(sessao.token, p.id))[0]; } catch { atual = null; }
+    if (!$('chkBox')?.isConnected || !sessao.ativa) return;
+    if (atual?.status === 'pago' && !atual.pedido_id && atual.corpo) { concluirPago(atual); return; }
+    if (atual && atual.status !== 'aguardando') { acompanhar(atual); return; }
+    if (atual) p = atual;
+    await esperar(5000);
+  }
+  caixaPagamento(`<div class="rv-aviso"><b>Ainda não recebemos a confirmação do pagamento.</b> Se você pagou com Pix, pode levar alguns instantes. Assim que for aprovado, o pedido é enviado: se fechar o portal, ele é enviado na próxima vez que você entrar.</div>
+    <div class="act">${p.checkout_url ? '<button type="button" class="btn sec" id="pgAbrir">Abrir o pagamento</button>' : ''}<button type="button" class="btn pri" id="pgDeNovo">Conferir de novo</button></div>`);
+  $('pgDeNovo').onclick = () => acompanhar(p);
+  if ($('pgAbrir')) $('pgAbrir').onclick = () => location.assign(p.checkout_url);
+}
+
+async function concluirPago(p) {
+  const forma = TIPO_PAG[p.metodo_tipo] || 'Mercado Pago';
+  caixaPagamento(`<div class="rv-aviso"><b>Pagamento aprovado</b> (${esc(forma)}, ${esc(dinheiro(p.valor))}). Enviando o seu pedido…</div><div id="cEnvio" aria-live="polite"></div>`);
+  pendente = prepararEnvio(p.corpo, p.chave);
+  const r = await executarEnvio(pendente, (texto) => { const a = $('cEnvio'); if (a) a.innerHTML = `<div class="rv-aviso">${esc(texto)}</div>`; }, { consultarPrimeiro: true });
+  if (r.tipo === 'sessao') return;
+  if (r.tipo === 'pedido') {
+    pendente = null;
+    // O carrinho é o mesmo do pedido pago: esvazia. Se a pessoa mexeu nele depois, fica como está.
+    if (JSON.stringify(itensParaApi()) === JSON.stringify(p.corpo.itens)) esvaziar();
+    await vincularPagamento(sessao.token, p.id, r.pedido.id).catch(() => { /* o Expedição recebe pelo aviso do pedido */ });
+    sucesso(r.pedido);
+    const ok = document.querySelector('#chkBox .ok p'); if (ok) ok.insertAdjacentHTML('beforeend', `<br><span class="tagcg">Pago pelo Mercado Pago · ${esc(forma)}</span>`);
+    return;
+  }
+  if (r.tipo === 'sem_conexao' || (r.tipo === 'erro' && r.podeTentar)) {
+    $('cEnvio').innerHTML = `<div class="rv-aviso bad"><b>O pagamento foi aprovado, mas o pedido ainda não chegou à Souza Ribeiro.</b> Confira a conexão e clique em Tentar de novo. Se fechar o portal, o envio continua na próxima vez que você entrar.</div>
+      <div class="act"><button type="button" class="btn pri" id="pgTentar">Tentar de novo</button></div>`;
+    $('pgTentar').onclick = () => concluirPago(p);
+    return;
+  }
+  // O G360 recusou (preço mudou, sem estoque, cadastro): avisa a equipe pelo Expedição e não tenta sozinho.
+  const e = r.erro || {};
+  apagarPendente(); pendente = null;
+  await falhaPagamento(sessao.token, p.id, e.codigo || r.tipo, e.message || '').catch(() => {});
+  $('cEnvio').innerHTML = `<div class="rv-aviso bad"><b>O pagamento foi aprovado, mas o pedido não pôde ser concluído.</b> ${esc(e.message || '')}
+    A Souza Ribeiro já foi avisada e vai entrar em contato para resolver (enviar o pedido ou devolver o valor).</div>
+    ${r.pendencias?.length ? htmlPendencias(r.pendencias) : ''}
+    <div class="hint">Código para o suporte: ${esc([e.codigo, e.requestId].filter(Boolean).join(' · ') || r.tipo)}</div>
+    <div class="act"><button type="button" class="btn pri" id="pgF">Fechar</button></div>`;
+  $('pgF').onclick = () => fecharModal('mChk');
 }

@@ -1082,3 +1082,8 @@ body.cliente-analise .card .info::after { content: "Preço liberado após a apro
 html.tema-claro .eco-cx{color:#3d6b10}
 
 .link-aviso { background: none; border: 0; padding: 0 2px; color: var(--lima, #c5f06b); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; min-height: 0; }
+
+/* Souzinha some enquanto o carrinho ou uma janela (revisão do pedido, login…) está aberta: ela ficava na frente do
+   botão "Revisar pedido". Volta sozinha quando a janela fecha. */
+body:has(#drawer.open) #souzinha-widget:not(.sz-open),
+body:has(.mod.open) #souzinha-widget:not(.sz-open) { display: none !important; }
