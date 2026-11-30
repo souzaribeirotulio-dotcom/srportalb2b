@@ -234,6 +234,7 @@ async function irParaPagamento() {
   try {
     const r = await criarPagamento(sessao.token, revisao.corpo);
     if (!r.checkout_url || !/^https:\/\/([a-z0-9-]+\.)*(mercadopago\.com(\.br)?|mercadolivre\.com\.br|mpago\.la)\//.test(r.checkout_url)) throw new Error('Não foi possível abrir o pagamento agora.');
+    marcarPagamentoAberto(true);
     alvo.innerHTML = '<div class="rv-aviso">Indo para o Mercado Pago… Depois de pagar, você volta para cá e o pedido é enviado.</div>';
     location.assign(r.checkout_url);
   } catch (e) {
@@ -343,6 +344,9 @@ function sucesso(p) {
    (mesma matriz de envio, sem duplicar). Se o cliente fechou a página antes, isso acontece na próxima
    vez que ele abrir o portal. */
 let retomadaFeita = false;
+const chaveMarca = () => `g360:${String(import.meta.env.VITE_G360_LOJA || '')}:pagamento:${sessao.comprador?.codigo || ''}`;
+function pagamentoAberto() { try { return localStorage.getItem(chaveMarca()) === '1'; } catch { return false; } }
+function marcarPagamentoAberto(sim) { try { if (sim) localStorage.setItem(chaveMarca(), '1'); else localStorage.removeItem(chaveMarca()); } catch { /* sem storage */ } }
 const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const TIPO_PAG = { bank_transfer: 'Pix', credit_card: 'cartão de crédito', debit_card: 'cartão de débito', account_money: 'saldo do Mercado Pago' };
 
@@ -352,9 +356,13 @@ export async function retomarPagamentos(contexto) {
   if (id) { u.searchParams.delete('pagamento'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); }
   else if (retomadaFeita) return;
   retomadaFeita = true;
-  if (!sessao.ativa || !(await pagamentoDisponivel(sessao.token)).disponivel) return;
+  // Só consulta o servidor de pagamento quando há motivo: voltou do Mercado Pago ou este navegador abriu um pagamento.
+  // (Antes, toda abertura do portal consultava, e isso pesava na API do G360 junto com os produtos.)
+  if (!sessao.ativa || (!id && !pagamentoAberto())) return;
+  if (!(await pagamentoDisponivel(sessao.token)).disponivel) return;
   let lista;
   try { lista = await situacaoPagamentos(sessao.token, id && /^[0-9a-f-]{36}$/i.test(id) ? id : null); } catch { return; }
+  if (!id && !lista.length) marcarPagamentoAberto(false); // nada pendente: não consulta mais
   const pago = lista.find((p) => p.status === 'pago' && !p.pedido_id && p.corpo && p.chave);
   if (pago) { ctx = contexto; concluirPago(pago); return; }
   if (!id) return; // sem voltar do Mercado Pago, não abre nada
@@ -401,6 +409,7 @@ async function concluirPago(p) {
     pendente = null;
     // O carrinho é o mesmo do pedido pago: esvazia. Se a pessoa mexeu nele depois, fica como está.
     if (JSON.stringify(itensParaApi()) === JSON.stringify(p.corpo.itens)) esvaziar();
+    marcarPagamentoAberto(false);
     await vincularPagamento(sessao.token, p.id, r.pedido.id).catch(() => { /* o Expedição recebe pelo aviso do pedido */ });
     sucesso(r.pedido);
     const ok = document.querySelector('#chkBox .ok p'); if (ok) ok.insertAdjacentHTML('beforeend', `<br><span class="tagcg">Pago pelo Mercado Pago · ${esc(forma)}</span>`);

@@ -230,8 +230,13 @@ function desenharHero() {
   if (!sessao.ativa) { $('nMarcas').textContent = '—'; }
 }
 
+// A lista de marcas (só para o filtro) espera os primeiros produtos chegarem: a API do G360 fica mais lenta
+// com chamadas em paralelo, e os produtos são o que a pessoa está esperando ver.
+let avisarProdutosNaTela = null;
+const produtosNaTela = new Promise((ok) => { avisarProdutosNaTela = ok; });
 async function carregarClassificacoes() {
   if (classificacoes && classificacoes.token === sessao.token) return classificacoes;
+  await Promise.race([produtosNaTela, new Promise((ok) => setTimeout(ok, 4000))]);
   const [marcas] = await Promise.all([listarMarcas(sessao.token), carregarExibicao()]);
   // Categorias definidas pela equipe no painel (não vêm do G360). O número de cada uma conta só o que aparece no
   // portal (com estoque e não tirado pela equipe), igual ao "Mostrando X de Y" e à tela de quem não entrou.
@@ -854,6 +859,7 @@ export async function desenharCatalogo() {
       ? htmlAviso(r.aviso) + mostrando(vistos, r.total, r.aviso?.corrigida || filtros.q) + (r.semEstoque ? ` · ${r.semEstoque} sem estoque no fim da lista` : '')
       : (dados.length ? mostrando(vistos, await totalNoPortal()) : '');
     produtosDaTela = new Map(dados.map((p) => [Number(p.id), p]));
+    avisarProdutosNaTela?.();
     const lista = idsCarregados();
     grid.innerHTML = dados.length ? dados.map((p) => htmlCartao(p, { naLista: lista ? lista.has(Number(p.id)) : null })).join('')
       : `<div class="empty">${filtros.q ? `Nada encontrado para “${esc(filtros.q)}”. Tente outra palavra, o código do produto ou menos palavras.` : 'Nenhum produto com estoque nesta seleção.'}${filtros.q || filtros.grupo || filtros.marca ? '<br><button type="button" class="tool" id="gLimpar" style="margin-top:12px">Limpar busca e filtros</button>' : ''}</div>`;
