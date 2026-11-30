@@ -3,9 +3,10 @@
    com o MESMO login do G360 (sem conta separada no Supabase).
 
    O navegador manda o token do operador (o da API, op_...). A função confere
-   o token chamando a própria API do G360 (POST operadores/produtos/busca,
-   limite 1). Token aceito -> lê/grava com a chave secreta, sempre recortado
-   pela loja. Token recusado (401) -> 401, nada é lido.
+   quem é com GET operadores/me, lê as permissões do painel dele
+   (painel_permissoes_efetivas) e só então lê/grava com a chave secreta,
+   sempre recortado pela loja. Quem não é administrador do painel vê só os
+   cadastros do vendedor dele. Token recusado (401) -> 401, nada é lido.
 
    Usa os segredos que a ponte-g360 já tem no projeto (G360_BASE_URL, G360_LOJA,
    PORTAL_ORIGENS, SUPABASE_URL, SUPABASE_SECRET_KEYS). Não usa a chave de sistema.
@@ -28,51 +29,84 @@ const admin = createClient(obrigatoria("SUPABASE_URL"), chave, {
 });
 
 const tokenOperador = /^op_[A-Za-z0-9_-]{43}$/;
-// Conferência recente do token (resumo SHA-256 -> validade), para não chamar a API a cada clique.
-const conferidos = new Map<string, number>();
 const CONFERENCIA_MS = 60_000;
 
 async function resumo(t: string): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t))), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** true = token do operador válido nesta loja; false = recusado; lança se a API não respondeu. */
-async function conferir(token: string): Promise<boolean> {
+/* O operador vem sempre de GET operadores/me com o token dele (nunca do navegador): código e
+   vendedores da carteira no G360. Guardado por até 1 minuto pelo resumo do token, nunca pelo token. */
+type Operador = { ate: number; codigo: number; vendedores: string[] };
+const operadores = new Map<string, Operador>();
+const normal = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+/** null = sessão encerrada; lança se a API não respondeu. */
+async function operador(token: string): Promise<Operador | null> {
   const h = await resumo(token);
-  const ate = conferidos.get(h);
-  if (ate && ate > Date.now()) return true;
-  const r = await fetch(`${api.href.replace(/\/$/, "")}/b2b/v1/lojas/${loja}/operadores/produtos/busca`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ limite: 1 }),
-    redirect: "error",
-    signal: AbortSignal.timeout(10_000),
+  const c = operadores.get(h);
+  if (c && c.ate > Date.now()) return c;
+  const r = await fetch(`${api.href.replace(/\/$/, "")}/b2b/v1/lojas/${loja}/operadores/me`, {
+    headers: { Authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(10_000),
   });
-  let codigo = "";
-  if (!r.ok) { try { codigo = String((await r.json())?.erro?.codigo ?? ""); } catch { /* sem corpo */ } } else await r.body?.cancel();
-  // OPERADOR_SEM_ACESSO = sessão válida sem a permissão de produtos: o operador está autenticado.
-  if (r.ok || (r.status === 403 && codigo === "OPERADOR_SEM_ACESSO")) {
-    conferidos.set(h, Date.now() + CONFERENCIA_MS);
-    if (conferidos.size > 500) for (const [k, v] of conferidos) if (v < Date.now()) conferidos.delete(k);
-    return true;
-  }
-  if (r.status === 401) { conferidos.delete(h); return false; }
-  throw new Error(`api ${r.status} ${codigo}`);
+  if (r.status === 401) { operadores.delete(h); await r.body?.cancel(); return null; }
+  if (!r.ok) { await r.body?.cancel(); throw new Error(`api ${r.status}`); }
+  const d = (await r.json())?.dados;
+  if (!Number.isSafeInteger(d?.operador?.codigo)) throw new Error("me sem operador");
+  const vendedores = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { nome?: unknown }) => normal(String(v?.nome ?? ""))).filter(Boolean);
+  const v = { ate: Date.now() + CONFERENCIA_MS, codigo: d.operador.codigo as number, vendedores };
+  operadores.set(h, v);
+  if (operadores.size > 500) for (const [k, x] of operadores) if (x.ate < Date.now()) operadores.delete(k);
+  return v;
 }
+
+/** O vendedor escrito na ficha do portal ("Matheus") é um dos vendedores do operador no G360
+ *  ("MATHEUS ...")? Vale o nome inteiro ou o primeiro nome. */
+function vendedorDoOperador(vendedor: unknown, op: Operador): boolean {
+  const v = normal(String(vendedor ?? ""));
+  if (!v) return false;
+  return op.vendedores.some((n) => n === v || n.split(" ")[0] === v || n.startsWith(v + " "));
+}
+/** Ficha que o vendedor (não administrador) pode ver: do vendedor dele ou criada por ele no painel. */
+const fichaDele = (k: { vendedor?: unknown; criado_por_operador?: unknown }, op: Operador) =>
+  Number(k.criado_por_operador) === op.codigo || vendedorDoOperador(k.vendedor, op);
+
+/* Permissões do painel conferidas aqui também (não só escondendo as abas). O administrador do
+   painel ("permissoes") pode tudo. Ações sem linha aqui seguem liberadas a qualquer operador. */
+const PRECISA: Record<string, string[]> = {
+  cadastros_listar: ["cli", "visita"], cadastro_decidir: ["cli", "visita"], cadastro_vincular: ["cli", "visita"], cliente_salvar: ["cli", "visita"],
+  negociacoes_listar: ["neg"], negociacao_decidir: ["neg"],
+  inteligencia: ["intel"], ocorrencias_listar: ["ocor"],
+  ensinos_salvar: ["souzinha"], ensinos_apagar: ["souzinha"],
+  config_salvar: ["cfg"], categorias_salvar: ["cfg"], secoes_salvar: ["cfg"], sinonimos_salvar: ["cfg"], vendedores_salvar: ["cfg"],
+  banner_upload_url: ["cfg"], banner_salvar: ["cfg"], banner_apagar: ["cfg"],
+  condicoes_salvar: ["cfg", "cli", "visita"],
+  produto_extra_salvar: ["prod"], exibicao_salvar: ["prod"], visiveis_gravar: ["prod"],
+  clip_upload_url: ["prod"], clip_salvar: ["prod"], clip_apagar: ["prod"],
+  lote_salvar: ["prod"], lote_pular: ["prod"], lote_sobras: ["prod"], lote_apagar: ["prod"],
+};
 
 const SITUACOES = new Set(["pendente", "aprovado", "recusado"]);
 const texto = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
-async function executar(acao: string, d: Record<string, unknown>, token = ""): Promise<[number, unknown]> {
+async function podeFicha(id: string, op: Operador): Promise<boolean> {
+  const { data, error } = await admin.from("portal_cadastros").select("vendedor, criado_por_operador").eq("id", id).eq("loja", loja).maybeSingle();
+  if (error) throw error;
+  return !!data && fichaDele(data, op);
+}
+
+async function executar(acao: string, d: Record<string, unknown>, token: string, op: Operador, ehAdmin: boolean): Promise<[number, unknown]> {
   if (acao === "cadastros_listar") {
     const { data, error } = await admin.from("portal_cadastros").select("*").eq("loja", loja)
       .order("criado_em", { ascending: false }).limit(300);
     if (error) throw error;
-    return [200, { dados: data }];
+    // Quem não é administrador do painel vê só as fichas do vendedor dele ou criadas por ele.
+    if (ehAdmin) return [200, { dados: data, recorte: null }];
+    return [200, { dados: (data ?? []).filter((k) => fichaDele(k, op)), recorte: { vendedores: op.vendedores } }];
   }
   if (acao === "cadastro_decidir") {
     const id = texto(d.id, 40); const status = texto(d.status, 12);
     if (!/^[0-9a-f-]{36}$/.test(id) || !SITUACOES.has(status)) return [400, { mensagem: "Dados inválidos." }];
+    if (!ehAdmin && !(await podeFicha(id, op))) return [404, { mensagem: "Cadastro não encontrado." }];
     const { data, error } = await admin.from("portal_cadastros").update({
       status,
       observacao_equipe: texto(d.observacao, 500) || null,
@@ -88,9 +122,9 @@ async function executar(acao: string, d: Record<string, unknown>, token = ""): P
     // Só vincula se a ficha do G360, lida com o token do operador, tiver o mesmo documento.
     const id = texto(d.id, 40); const codigo = Number(d.codigo_g360);
     if (!/^[0-9a-f-]{36}$/.test(id) || !(Number.isSafeInteger(codigo) && codigo > 0)) return [400, { mensagem: "Dados inválidos." }];
-    const { data: k, error: e0 } = await admin.from("portal_cadastros").select("id, documento").eq("id", id).eq("loja", loja).maybeSingle();
+    const { data: k, error: e0 } = await admin.from("portal_cadastros").select("id, documento, vendedor, criado_por_operador").eq("id", id).eq("loja", loja).maybeSingle();
     if (e0) throw e0;
-    if (!k) return [404, { mensagem: "Cadastro não encontrado." }];
+    if (!k || (!ehAdmin && !fichaDele(k, op))) return [404, { mensagem: "Cadastro não encontrado." }];
     const r = await fetch(`${api.href.replace(/\/$/, "")}/b2b/v1/lojas/${loja}/operadores/clientes/${codigo}`, {
       headers: { Authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(15_000),
     });
@@ -145,11 +179,16 @@ async function executar(acao: string, d: Record<string, unknown>, token = ""): P
     if (ficha.cep && !/^[0-9]{8}$/.test(ficha.cep)) return [400, { mensagem: "CEP com 8 números." }];
     if (ficha.uf && !/^[A-Z]{2}$/.test(ficha.uf)) return [400, { mensagem: "UF com 2 letras." }];
     // Mesmo CNPJ em outra ficha: devolve a existente em vez de duplicar.
-    const { data: igual, error: e0 } = await admin.from("portal_cadastros").select("id").eq("loja", loja).eq("documento", documento).limit(1);
+    if (!ehAdmin && ficha.vendedor && !vendedorDoOperador(ficha.vendedor, op)) return [403, { mensagem: "Escolha um vendedor da sua carteira no G360." }];
+    const { data: igual, error: e0 } = await admin.from("portal_cadastros").select("id, vendedor, criado_por_operador").eq("loja", loja).eq("documento", documento).limit(1);
     if (e0) throw e0;
-    if (igual?.length && igual[0].id !== id) return [409, { mensagem: "Já existe uma ficha com este CNPJ. Abrimos a ficha existente.", id: igual[0].id }];
+    if (igual?.length && igual[0].id !== id) {
+      if (!ehAdmin && !fichaDele(igual[0], op)) return [409, { mensagem: "Este documento já tem ficha no portal, de outro vendedor. Fale com o administrador do painel." }];
+      return [409, { mensagem: "Já existe uma ficha com este CNPJ. Abrimos a ficha existente.", id: igual[0].id }];
+    }
     if (id) {
       if (!/^[0-9a-f-]{36}$/.test(id)) return [400, { mensagem: "Dados inválidos." }];
+      if (!ehAdmin && !(await podeFicha(id, op))) return [404, { mensagem: "Ficha não encontrada." }];
       const { data, error } = await admin.from("portal_cadastros").update({ ...ficha, decidido_por: "Equipe (usuário do G360)" })
         .eq("id", id).eq("loja", loja).select("*");
       if (error) throw error;
@@ -157,7 +196,7 @@ async function executar(acao: string, d: Record<string, unknown>, token = ""): P
       return [200, { dados: data[0] }];
     }
     const { data, error } = await admin.from("portal_cadastros")
-      .insert({ ...ficha, loja, criado_por: "equipe", decidido_por: "Equipe (usuário do G360)" }).select("*");
+      .insert({ ...ficha, loja, criado_por: "equipe", criado_por_operador: op.codigo, decidido_por: "Equipe (usuário do G360)" }).select("*");
     if (error) throw error;
     return [200, { dados: data[0] }];
   }
@@ -723,14 +762,22 @@ Deno.serve(async (req) => {
   } catch { return json(400, { mensagem: "Pedido inválido." }); }
   const token = typeof corpo.token === "string" ? corpo.token : "";
   if (!tokenOperador.test(token)) return json(401, { mensagem: "Sua sessão do painel terminou. Entre novamente." });
+  let op: Operador | null;
   try {
-    if (!(await conferir(token))) return json(401, { mensagem: "Sua sessão do painel terminou. Entre novamente." });
+    op = await operador(token);
+    if (!op) return json(401, { mensagem: "Sua sessão do painel terminou. Entre novamente." });
   } catch (e) {
     console.warn("painel-g360: conferência falhou:", String((e as Error)?.message ?? e).slice(0, 120));
     return json(503, { mensagem: "Não foi possível conferir o acesso agora. Tente de novo em instantes." });
   }
   try {
-    const [s, b] = await executar(String(corpo.acao || ""), (corpo.dados ?? {}) as Record<string, unknown>, token);
+    const acao = String(corpo.acao || "");
+    const { data: perms, error: ep } = await admin.rpc("painel_permissoes_efetivas", { p_loja: loja, p_codigo: op.codigo });
+    if (ep) throw ep;
+    const lista: string[] = Array.isArray(perms) ? perms.map(String) : [];
+    const ehAdmin = lista.includes("permissoes");
+    if (PRECISA[acao] && !ehAdmin && !PRECISA[acao].some((p) => lista.includes(p))) return json(403, { mensagem: "Seu usuário não tem acesso a esta área do painel." });
+    const [s, b] = await executar(acao, (corpo.dados ?? {}) as Record<string, unknown>, token, op, ehAdmin);
     return json(s, b);
   } catch (e) {
     console.warn("painel-g360: falha no banco", String(corpo.acao || ""), String((e as { code?: string })?.code ?? ""), String((e as Error)?.message ?? "").slice(0, 160));

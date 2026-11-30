@@ -1258,13 +1258,14 @@ function fmtDoc(t) {
 const fmtTel = (t) => { const d = soNum(t); return d.length >= 10 ? `(${d.slice(0, 2)}) ${d.slice(2, -4)}-${d.slice(-4)}` : d; };
 const semAcento = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
+let cadRecorte = null; // vendedores do operador quando ele não é administrador do painel (a função já filtra)
 function desenharCadastros(recarregar = true) {
   const alvo = $('clCad'); if (!alvo) return;
   if (!recarregar && cadastros) { pintarCadastros(); return; }
   listar();
   async function listar() {
     alvo.innerHTML = carregandoHtml('Carregando clientes…');
-    try { [cadastros] = await Promise.all([painel('cadastros_listar').then((r) => r.dados || []), carregarVinculos(op.token).catch(() => null)]); }
+    try { [cadastros] = await Promise.all([painel('cadastros_listar').then((r) => { cadRecorte = r.recorte || null; return r.dados || []; }), carregarVinculos(op.token).catch(() => null)]); }
     catch (e) { alvo.innerHTML = vazio(esc(e.message)); return; }
     pintarCadastros();
   }
@@ -1278,7 +1279,10 @@ function pintarCadastros() {
     .sort((a, b) => (a.status === 'pendente' ? 0 : 1) - (b.status === 'pendente' ? 0 : 1) || String(b.criado_em).localeCompare(String(a.criado_em)));
   $('cliN').textContent = cadastros.filter((k) => k.status === 'pendente').length || '';
   atualizarContadoresEq();
-  alvo.innerHTML = `<div class="crow2 h"><div>Cliente (${L.length})</div><div>Cód. G360</div><div>Cidade</div><div>Situação</div><div></div></div>`
+  const notaRecorte = cadRecorte ? `<div class="hint" style="padding:10px 18px">${cadRecorte.vendedores?.length
+    ? `Mostrando só os clientes com vendedor ${esc(cadRecorte.vendedores.join(', '))} na ficha e os que você cadastrou.`
+    : 'Seu usuário não está ligado a nenhum vendedor no G360: aparecem só os clientes que você cadastrou.'} Pedidos novos de "Quero ser cliente" aparecem aqui quando o administrador escolher o vendedor na ficha.</div>` : '';
+  alvo.innerHTML = notaRecorte + `<div class="crow2 h"><div>Cliente (${L.length})</div><div>Cód. G360</div><div>Cidade</div><div>Situação</div><div></div></div>`
     + (L.length ? L.map((k) => `<div class="crow2" data-id="${esc(k.id)}">
       <div class="nm"><b>${esc(k.fantasia || k.razao_social)}</b><small>${esc(fmtDoc(k.documento))} · ${esc(k.razao_social)}</small>
         <small>IE: ${esc(k.inscricao_estadual || 'não informada')}${k.email ? ` · ${esc(k.email)}` : ''}</small>
