@@ -131,6 +131,7 @@ function desenharBase() {
         : '<div class="rv-aviso">Nenhuma condição de pagamento liberada para o seu cadastro. A revisão vai indicar o que fazer.</div>'}</div></div>` : ''}
     <label for="cObs">Observação (opcional)</label><textarea id="cObs" rows="2" maxlength="400" placeholder="Ex.: entregar pela manhã, falar com João">${esc(escolha.observacao)}</textarea>
     <div class="cont-obs"><span id="cObsN">${escolha.observacao.length}</span>/400</div>
+    <div id="cPagarBox"></div>
     <div id="cEnvio" aria-live="polite"></div>
     <div class="act"><button type="button" class="btn sec" id="cX">Voltar</button><button type="button" class="btn pri" id="cOk" disabled>Confirmar pedido</button></div>`;
   $('cX').onclick = fechar;
@@ -207,11 +208,14 @@ function desenharResumo() {
   const semCondicao = opcoes?.pagamento?.exigido !== 'nenhum' && opcoes?.pagamento?.escondidasTodas === true;
   const podePagar = podePagarAgora();
   if (!podePagar) pagar = 'entrega';
-  if (podePagar) {
-    $('cResumo').insertAdjacentHTML('beforeend', `<div class="chk-sec" id="cPagar"><label>Quando pagar</label>
+  // Fica logo acima do botão, depois da condição de pagamento e da observação: é a última escolha antes de confirmar.
+  const caixaPagar = $('cPagarBox');
+  if (caixaPagar) caixaPagar.innerHTML = '';
+  if (podePagar && caixaPagar) {
+    caixaPagar.insertAdjacentHTML('beforeend', `<div class="chk-sec" id="cPagar"><label>Quando pagar</label>
       <div class="pay"><label><input type="radio" name="qp" value="agora" ${pagar === 'agora' ? 'checked' : ''}><span>Pagar agora<small>Pix, cartão de crédito ou débito pelo Mercado Pago. O pedido é enviado assim que o pagamento for aprovado.</small></span></label>
       <label><input type="radio" name="qp" value="entrega" ${pagar === 'entrega' ? 'checked' : ''}><span>Pagar na entrega<small>Você paga quando receber o pedido.</small></span></label></div></div>`);
-    $('cResumo').querySelectorAll('input[name=qp]').forEach((x) => x.onchange = () => { pagar = x.value; rotuloBotao(); });
+    caixaPagar.querySelectorAll('input[name=qp]').forEach((x) => x.onchange = () => { pagar = x.value; rotuloBotao(); });
   }
   rotuloBotao();
   const ok = $('cOk'); if (ok) ok.disabled = !(r.pode_enviar && !bloqueado && !semCondicao && revisaoValida());
