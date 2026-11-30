@@ -76,7 +76,10 @@ function montar() {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return; // abrir em outra aba continua funcionando
     e.preventDefault();
     fecharCarrinho();
-    limparLoja(); $('q').value = ''; $('marca').value = '';
+    // Só zera os filtros: a vitrine e as fotos já carregadas continuam guardadas, então a página inicial volta na hora
+    // (antes, o limparLoja apagava tudo e a página inicial era pedida de novo à API).
+    Object.assign(filtros, { q: '', grupo: '', secao: '', marca: '', pagina: 1 });
+    $('q').value = ''; $('marca').value = '';
     ctx.ir('/');
     window.scrollTo({ top: 0, behavior: 'auto' });
   });
@@ -523,6 +526,8 @@ async function totalNoPortal() {
 /* ---------- vitrine (sem busca): só produtos com estoque ---------- */
 const POR_PAGINA = 24;
 let vitrine = null;   // { chave, apiPagina, apiPaginas, itens, fim }
+const VITRINE_MS = 180_000;
+const vitrines = new Map(); // chave → vitrine (as últimas 8)
 let busca = null;     // { chave, itens, semEstoque }
 
 /** Ordem escolhida em "Ordenar": por tipo (num departamento, a ordem da árvore: as águas sanitárias juntas, depois
@@ -572,7 +577,13 @@ async function resultadoVitrine() {
   const chave = `${sessao.token}|${filtros.grupo}|${filtros.secao}|${filtros.marca}|${$('ord').value}`;
   // fixos = quantos itens já apareceram em alguma página: eles não mudam mais de lugar quando chegam produtos novos
   // da API (antes, a reordenação jogava produtos da página anterior para a seguinte e alguns nunca apareciam).
-  if (!vitrine || vitrine.chave !== chave) vitrine = { chave, apiPagina: 0, apiPaginas: 1, itens: [], ids: new Set(), fixos: 0, fim: false };
+  if (!vitrine || vitrine.chave !== chave) {
+    // A vitrine de cada filtro fica guardada por 3 minutos: voltar da busca ou de um departamento não pede tudo de novo.
+    const guardada = vitrines.get(chave);
+    vitrine = guardada && Date.now() - guardada.t < VITRINE_MS ? guardada : { chave, t: Date.now(), apiPagina: 0, apiPaginas: 1, itens: [], ids: new Set(), fixos: 0, fim: false };
+    vitrines.delete(chave); vitrines.set(chave, vitrine);
+    if (vitrines.size > 8) vitrines.delete(vitrines.keys().next().value);
+  }
   const precisa = filtros.pagina * POR_PAGINA + 1;
   // Departamento/seção do portal: os códigos já vêm na ordem por tipo; vão em blocos de 50 (uma página da API cada),
   // na mesma ordem, para a página 2 continuar de onde a 1 parou (blocos grandes voltavam na ordem da API e misturavam).
@@ -621,7 +632,7 @@ const buscasRecentes = new Map();   // chave da busca → { itens, semEstoque, t
 // A chave leva o token: preço é do comprador logado, nunca passa para outro.
 function guardarRecente(p) { produtosRecentes.set(`${sessao.token}|${p.codigo}`, { p, t: Date.now() }); }
 function recente(codigo) { const r = produtosRecentes.get(`${sessao.token}|${codigo}`); return r && Date.now() - r.t < RECENTE_MS ? r.p : null; }
-export function esquecerBuscasRecentes() { produtosRecentes.clear(); buscasRecentes.clear(); paginasPedidas.clear(); }
+export function esquecerBuscasRecentes() { produtosRecentes.clear(); buscasRecentes.clear(); paginasPedidas.clear(); vitrines.clear(); }
 
 /** Uma rodada da busca (nomes do portal + API) numa categoria ('' = catálogo inteiro). */
 async function buscarItens(q, grupo) {
