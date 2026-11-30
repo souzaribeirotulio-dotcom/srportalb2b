@@ -198,6 +198,7 @@ export function mostrarLoja(contexto, rota, params = [], estado = {}) {
   document.querySelector('header nav').style.display = rota === 'cat' ? '' : 'none';
   if (rota !== 'cat') document.body.classList.remove('com-dep');
   desenharTopo();
+  atualizarCarrinhoGuardado(); // F5 em qualquer página (Minha Lista, Pedidos…): carrinho guardado ganha preço e foto do momento
   window.scrollTo(0, 0);
   if (estado.aviso === 'sessao_encerrada' || estado.aviso === 'entre') {
     abrirLogin(null, estado.aviso === 'entre' ? 'Entre para continuar.' : (estado.mensagem || 'Sua sessão terminou. Entre novamente.'));
@@ -986,11 +987,12 @@ export function fecharCarrinho() { $('drawer').classList.remove('open'); $('shad
 
 function desenharCarrinho() {
   const it = linhasCarrinho();
+  if (it.some((l) => l.semPrecoAtual)) atualizarCarrinhoGuardado(); // ainda sem o preço do momento (F5 antes do login confirmar)
   $('dBody').innerHTML = it.length ? it.map((l) => `<div class="ci" data-k="${esc(`${l.produto_id}|${l.unidade ?? ''}`)}">
       ${htmlFoto({ id: l.produto_id, nome: l.nome, fotos: (l.fotos || []).slice(0, 1) }, 'g360-mini')}
       <div class="n">${esc(l.nome)}<small>${l.precoTexto ? `${esc(dinheiro(l.precoTexto))}${l.unidade ? ` / ${esc(String(l.unidadeNome).toLowerCase())}` : ''}` : (l.unidade ? esc(l.unidadeNome) : '')}${l.seu_preco ? ' <span class="tagcg">Seu preço</span>' : ''}</small>
         <div class="qty" style="margin-top:6px;width:max-content"><button type="button" data-d="-1" aria-label="Diminuir">−</button><input type="text" inputmode="decimal" value="${esc(String(l.quantidade).replace('.', ','))}" maxlength="13" aria-label="Quantidade"><button type="button" data-d="1" aria-label="Aumentar">+</button></div></div>
-      <div class="r">${l.precoTexto ? esc(dinheiro(estimar([l]).total)) : '—'}<br><button type="button" class="x">Remover</button></div></div>`).join('')
+      <div class="r">${l.precoTexto ? esc(dinheiro(estimar([l]).total)) : (l.semPrecoAtual ? '<small class="hint">atualizando…</small>' : '—')}<br><button type="button" class="x">Remover</button></div></div>`).join('')
     : '<div class="empty2">Seu carrinho está vazio.</div>';
   const est = estimar(it);
   $('dTot').textContent = dinheiro(est.total);
