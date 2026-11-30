@@ -82,7 +82,10 @@ function pintar(alvo, d, opcoes, carregando = false) {
   const nota = d.recorte ? `<p class="db-nota" style="margin:0 0 10px">${d.recorte.vendedores?.length
     ? `Só os clientes de ${esc(d.recorte.vendedores.join(', '))}.`
     : 'Seu usuário não está ligado a nenhum vendedor no G360: aparecem só os clientes que você cadastrou.'}</p>` : '';
-  alvo.innerHTML = `${cabecalho(carregando)}${nota}
+  const notaCanc = d.cancelados === null
+    ? '<p class="db-nota" style="margin:0 0 10px;color:#ffb5ac">Não foi possível conferir os pedidos cancelados agora: os números podem incluir algum cancelado. Atualize em instantes (↻).</p>'
+    : d.cancelados?.pedidos ? `<p class="db-nota" style="margin:0 0 10px">${d.cancelados.pedidos} pedido${d.cancelados.pedidos === 1 ? '' : 's'} cancelado${d.cancelados.pedidos === 1 ? '' : 's'} no período (${brl(d.cancelados.valor)}) não entra${d.cancelados.pedidos === 1 ? '' : 'm'} nos números.</p>` : '';
+  alvo.innerHTML = `${cabecalho(carregando)}${nota}${notaCanc}
     <div class="db-kpis">
       ${kpi('Vendas', brl(d.valor), variacao(d.valor, d.anterior.valor), true)}
       ${kpi('Pedidos', d.pedidos.toLocaleString('pt-BR'), variacao(d.pedidos, d.anterior.pedidos))}

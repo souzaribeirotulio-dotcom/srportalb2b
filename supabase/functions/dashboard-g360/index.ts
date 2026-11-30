@@ -6,7 +6,8 @@
      os que ele cadastrou pelo painel e, quando o G360 restringe a carteira, os que a ficha do G360
      abre com o token dele (GET operadores/clientes/{cliente}).
    - Vendas: pedidos feitos pelo portal (portal_eventos, tipo 'pedido'), período atual e o anterior
-     (para a comparação), por dia, por produto e por cliente.
+     (para a comparação), por dia, por produto e por cliente. Pedido cancelado (situação "cancelado" no G360
+     ou "Cancelado" no SR Expedição, conferido pela função portal-pedidos do SR Central) não entra.
    - Margem bruta: (venda − custo) ÷ venda, com o CUSTO ATUAL do G360 (operadores/produtos/busca com o
      token do próprio gestor; só vem com o acesso 01110). Itens vendidos em caixa/pacote (unidade
      alternativa) entram nas vendas mas ficam fora da margem, porque a API não informa a conversão.
@@ -24,6 +25,8 @@ const ORIGENS = new Set(obrigatoria("PORTAL_ORIGENS").split(",").map((o) => o.tr
 const chave = JSON.parse(obrigatoria("SUPABASE_SECRET_KEYS")).default as string;
 const admin = createClient(obrigatoria("SUPABASE_URL"), chave, { auth: { persistSession: false, autoRefreshToken: false } });
 const base = `${API}/b2b/v1/lojas/${LOJA}/`;
+// Pedidos cancelados ficam no SR Central (SR Expedição); a função de lá confere o token do operador no G360.
+const SR_PEDIDOS = "https://cvhcgihumdvytjvbkxvt.supabase.co/functions/v1/portal-pedidos";
 const diaBR = (d: Date) => d.toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }); // AAAA-MM-DD em Brasília
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -32,7 +35,7 @@ type Item = { produto_id?: number; codigo?: string; nome?: string; quantidade?: 
 // Cliente que a ficha do G360 abriu (ou não) para o operador: guardado 10 min, pelo código do operador.
 const fichaG360 = new Map<string, { ate: number; ok: boolean }>();
 
-type Ev = { comprador_codigo: number; valor: string | null; itens: Item[] | null; criado_em: string; pedido_numero: string | null };
+type Ev = { pedido_id: number | null; comprador_codigo: number; valor: string | null; itens: Item[] | null; criado_em: string; pedido_numero: string | null };
 
 Deno.serve(async (req) => {
   const origem = req.headers.get("Origin");
@@ -71,7 +74,7 @@ Deno.serve(async (req) => {
     const hojeBR = diaBR(agora);
     const inicio = new Date(`${hojeBR}T00:00:00-03:00`); inicio.setDate(inicio.getDate() - (dias - 1));
     const inicioAnt = new Date(inicio); inicioAnt.setDate(inicioAnt.getDate() - dias);
-    const { data: ev, error } = await admin.from("portal_eventos").select("comprador_codigo, valor, itens, criado_em, pedido_numero")
+    const { data: ev, error } = await admin.from("portal_eventos").select("pedido_id, comprador_codigo, valor, itens, criado_em, pedido_numero")
       .eq("loja", LOJA).eq("tipo", "pedido").gte("criado_em", inicioAnt.toISOString()).order("criado_em", { ascending: false }).limit(20000);
     if (error) throw error;
     const { data: acessos } = await admin.from("portal_acessos").select("comprador_codigo, nome, ultimo_em").eq("loja", LOJA);
@@ -82,6 +85,18 @@ Deno.serve(async (req) => {
       if (meus === null) return res(401, { mensagem: "Sua sessão do painel terminou. Entre novamente." });
       todos = todos.filter((e) => meus.has(Number(e.comprador_codigo)));
       acessosMeus = acessosMeus.filter((a) => meus.has(Number(a.comprador_codigo)));
+    }
+    // Tira os cancelados. Se o SR Central não responder, mostra tudo e avisa na tela.
+    let canceladosOk = true; const cancelAtual = { pedidos: 0, valor: 0 };
+    const idsPed = [...new Set(todos.map((e) => Number(e.pedido_id)).filter((n) => Number.isSafeInteger(n) && n > 0))];
+    if (idsPed.length) {
+      try {
+        const rc = await fetch(SR_PEDIDOS, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "cancelados", token, pedido_ids: idsPed }), signal: AbortSignal.timeout(8000) });
+        if (!rc.ok) throw new Error(`sr ${rc.status}`);
+        const canc = new Set(((await rc.json())?.cancelados ?? []).map(Number));
+        for (const e of todos) if (canc.has(Number(e.pedido_id)) && new Date(e.criado_em) >= inicio) { cancelAtual.pedidos++; cancelAtual.valor += num(e.valor); }
+        todos = todos.filter((e) => !canc.has(Number(e.pedido_id)));
+      } catch (e) { canceladosOk = false; console.warn("dashboard-g360: cancelados", (e as Error)?.message ?? ""); }
     }
     const atual = todos.filter((e) => new Date(e.criado_em) >= inicio);
     const anterior = todos.filter((e) => new Date(e.criado_em) < inicio);
@@ -187,6 +202,7 @@ Deno.serve(async (req) => {
       clientes: cli.size,
       clientes_entraram: acessosMeus.filter((a) => a.ultimo_em >= inicio.toISOString()).length,
       anterior: { valor: r2(valorAnt), pedidos: anterior.length, clientes: clientesAnt },
+      cancelados: canceladosOk ? { pedidos: cancelAtual.pedidos, valor: r2(cancelAtual.valor) } : null,
       margem: custoVisivel && vendaComCusto > 0 ? { percentual: r2((1 - custoTot / vendaComCusto) * 100), valor: r2(vendaComCusto - custoTot), cobertura: valor > 0 ? r2((vendaComCusto / valor) * 100) : 0 } : null,
       custo_visivel: custoVisivel,
       por_dia: serie,
