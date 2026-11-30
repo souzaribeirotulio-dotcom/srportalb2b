@@ -537,6 +537,37 @@ function ordenar(lista, posicao) {
 }
 
 /** Lê o catálogo em blocos de 50 e guarda só o que tem estoque, até encher a página pedida. */
+/* Páginas da vitrine já pedidas à API (a promessa, para quem chegar antes da resposta usar a mesma).
+   A página seguinte sai junto com a primeira, e as duas saem antes da lista de escondidos e da Minha Lista
+   (que esperam o vínculo do Supabase): antes, as páginas iam uma depois da outra, só depois do vínculo. */
+const PAGINA_MS = 60_000;
+const paginasPedidas = new Map(); // chave → { pr, t }
+function blocosDoFiltro() {
+  const codigos = codigosDoFiltro(filtros);
+  return { codigos, blocos: codigos ? Array.from({ length: Math.ceil(codigos.length / 50) }, (_, i) => codigos.slice(i * 50, i * 50 + 50)) : [null] };
+}
+function pedirPagina(blocos, bloco, pagina) {
+  const marca = filtros.marca ? Number(filtros.marca) : undefined;
+  const b = blocos[bloco];
+  if (b === undefined) return null;
+  const chave = `${sessao.token}|${marca || ''}|${b ? b.join(',') : '*'}|${pagina}`;
+  const guardada = paginasPedidas.get(chave);
+  if (guardada && Date.now() - guardada.t < PAGINA_MS) return guardada.pr;
+  const pr = b ? buscarProdutos(sessao.token, { codigos: b, marca, pagina, limite: 50 }) : listarProdutos(sessao.token, { marca, pagina, limite: 50 });
+  pr.catch(() => paginasPedidas.delete(chave)); // falha não fica guardada
+  paginasPedidas.set(chave, { pr, t: Date.now() });
+  if (paginasPedidas.size > 40) paginasPedidas.delete(paginasPedidas.keys().next().value);
+  return pr;
+}
+/** Primeiras páginas da vitrine (a 1 e a seguinte), já pedidas em paralelo. Erros ficam para quem usar a página. */
+function adiantarVitrine() {
+  if (!sessao.ativa || filtros.q || filtros.pagina !== 1) return;
+  const { codigos, blocos } = blocosDoFiltro();
+  if (codigos && !codigos.length) return;
+  pedirPagina(blocos, 0, 1)?.catch(() => {});
+  (blocos.length > 1 ? pedirPagina(blocos, 1, 1) : pedirPagina(blocos, 0, 2))?.catch(() => {});
+}
+
 async function resultadoVitrine() {
   const chave = `${sessao.token}|${filtros.grupo}|${filtros.secao}|${filtros.marca}|${$('ord').value}`;
   // fixos = quantos itens já apareceram em alguma página: eles não mudam mais de lugar quando chegam produtos novos
@@ -545,19 +576,19 @@ async function resultadoVitrine() {
   const precisa = filtros.pagina * POR_PAGINA + 1;
   // Departamento/seção do portal: os códigos já vêm na ordem por tipo; vão em blocos de 50 (uma página da API cada),
   // na mesma ordem, para a página 2 continuar de onde a 1 parou (blocos grandes voltavam na ordem da API e misturavam).
-  const codigos = codigosDoFiltro(filtros);
-  const blocos = codigos ? Array.from({ length: Math.ceil(codigos.length / 50) }, (_, i) => codigos.slice(i * 50, i * 50 + 50)) : [null];
+  const { codigos, blocos } = blocosDoFiltro();
   const posicao = codigos ? new Map(codigos.map((c, i) => [String(c), i])) : null;
   if (codigos && !codigos.length) vitrine.fim = true;
   vitrine.bloco ??= 0;
   let lidas = 0;
   while (!vitrine.fim && vitrine.itens.length < precisa && lidas < 8) {
     const pagina = vitrine.apiPagina + 1;
-    const marca = filtros.marca ? Number(filtros.marca) : undefined;
-    const bloco = blocos[vitrine.bloco];
-    const { dados, paginacao } = bloco
-      ? await buscarProdutos(sessao.token, { codigos: bloco, marca, pagina, limite: 50 })
-      : await listarProdutos(sessao.token, { marca, pagina, limite: 50 });
+    // A seguinte já sai agora (se for preciso, chega junto); a primeira página já pode ter sido adiantada.
+    const atual = pedirPagina(blocos, vitrine.bloco, pagina);
+    const porCodigos = blocos[0] !== null;
+    if (porCodigos ? pagina < vitrine.apiPaginas : (pagina < vitrine.apiPaginas || vitrine.apiPagina === 0)) pedirPagina(blocos, vitrine.bloco, pagina + 1)?.catch(() => {});
+    else if (porCodigos) pedirPagina(blocos, vitrine.bloco + 1, 1)?.catch(() => {});
+    const { dados, paginacao } = await atual;
     vitrine.apiPagina = pagina; lidas += 1;
     // Páginas pelo limite que a API devolveu (se ela entregar menos que 50 por página, continua lendo).
     vitrine.apiPaginas = Math.max(1, Math.ceil((paginacao?.total || 0) / (Number(paginacao?.limite) || 50)));
@@ -590,7 +621,7 @@ const buscasRecentes = new Map();   // chave da busca → { itens, semEstoque, t
 // A chave leva o token: preço é do comprador logado, nunca passa para outro.
 function guardarRecente(p) { produtosRecentes.set(`${sessao.token}|${p.codigo}`, { p, t: Date.now() }); }
 function recente(codigo) { const r = produtosRecentes.get(`${sessao.token}|${codigo}`); return r && Date.now() - r.t < RECENTE_MS ? r.p : null; }
-export function esquecerBuscasRecentes() { produtosRecentes.clear(); buscasRecentes.clear(); }
+export function esquecerBuscasRecentes() { produtosRecentes.clear(); buscasRecentes.clear(); paginasPedidas.clear(); }
 
 /** Uma rodada da busca (nomes do portal + API) numa categoria ('' = catálogo inteiro). */
 async function buscarItens(q, grupo) {
@@ -796,6 +827,7 @@ export async function desenharCatalogo() {
   try {
     await carregarExibicao();
     // Cliente de executivo com produtos escondidos: a lista vem antes dos produtos (no máximo 2,5 s).
+    adiantarVitrine();
     const esquecer = () => { vitrine = null; busca = null; esquecerBuscasRecentes(); };
     if (await carregarOcultosComprador(() => { esquecer(); desenharCatalogo(); })) esquecer();
     const r = filtros.q ? await resultadoBusca() : await resultadoVitrine();
