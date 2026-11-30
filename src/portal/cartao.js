@@ -27,7 +27,7 @@ export function podeComprar(p) {
  *  "Leve N e pague X cada" quando ainda não vale. O valor mostrado é sempre o "preco" da API. */
 export function htmlPreco(op, mostrarUnidade = false, produto = null) {
   if (op.preco === null || op.preco === undefined) return '';
-  return `<b>${esc(dinheiro(op.preco))}</b>${mostrarUnidade ? `<small>/ ${esc(String(op.nome).toLowerCase())}</small>` : ''}${seloOferta(op.promocao)}${op.seu_preco && !ofertaValendo(op.promocao) ? '<span class="tagcg">Seu preço</span>' : ''}${linhaPromoCatalogo(op.promocao, mostrarUnidade ? op.nome : '')}${produto ? htmlEconomiaCaixa(produto, op) : ''}`;
+  return `${seloOferta(op.promocao)}<b>${esc(dinheiro(op.preco))}</b>${mostrarUnidade ? `<small>/ ${esc(String(op.nome).toLowerCase())}</small>` : ''}${op.seu_preco && !ofertaValendo(op.promocao) ? '<span class="tagcg">Seu preço</span>' : ''}${linhaPromoCatalogo(op.promocao, mostrarUnidade ? op.nome : '')}${produto ? htmlEconomiaCaixa(produto, op) : ''}`;
 }
 
 /** Quantas unidades base cabem na embalagem: pelo id da API ("CX*12.0000") ou pela descrição ("CX com 12 UN").

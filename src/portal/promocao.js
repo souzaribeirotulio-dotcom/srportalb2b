@@ -24,17 +24,23 @@ function extras(pr, unidade) {
   return partes.length ? `<span class="promo-fim">${partes.join(' · ')}</span>` : '';
 }
 
-/** Selo ao lado do preço (catálogo, página do produto, Minha Lista): só com a oferta valendo. */
+/** Linha acima do preço (catálogo, página do produto, Minha Lista), só com a oferta valendo:
+ *  "De R$ 14,99" riscado e o selo "13,3% OFF" (ou só "Oferta" quando a API não manda o percentual). */
 export function seloOferta(pr) {
   if (!ofertaValendo(pr)) return '';
-  const pct = typeof pr.desconto_percentual === 'number' ? ` −${String(pr.desconto_percentual).replace('.', ',')}%` : '';
-  return `<span class="tagof">Oferta${pct}</span>${pr.preco_normal ? `<s class="promo-de">${esc(dinheiro(pr.preco_normal))}</s>` : ''}`;
+  const pct = typeof pr.desconto_percentual === 'number' && pr.desconto_percentual > 0 ? `${String(pr.desconto_percentual).replace('.', ',')}% OFF` : 'Oferta';
+  return `<span class="ofx">${pr.preco_normal ? `<s class="promo-de">De ${esc(dinheiro(pr.preco_normal))}</s>` : ''}<span class="tagof oferta">${pct}</span></span>`;
 }
 
 /** Linha da promoção no catálogo: o término quando vale; "Leve N e pague X cada" quando ainda não vale. */
 export function linhaPromoCatalogo(pr, unidade) {
   if (!pr) return '';
-  if (ofertaValendo(pr)) return `<div class="promo">${extras(pr, unidade)}</div>`;
+  if (ofertaValendo(pr)) {
+    const partes = [];
+    const t = termino(pr.fim); if (t) partes.push(`Oferta válida ${t}`);
+    if (pr.restam !== null && pr.restam !== undefined) partes.push(`Restam ${esc(quantidade(pr.restam))}${un(unidade)}`);
+    return partes.length ? `<div class="promo promo-ok">${partes.join(' · ')}</div>` : '';
+  }
   const texto = pr.a_partir === false
     ? `A cada ${esc(quantidade(pr.meta))}${un(unidade)}, pague ${esc(dinheiro(pr.preco_oferta))} cada`
     : `Leve ${esc(quantidade(pr.meta))}${un(unidade)} e pague ${esc(dinheiro(pr.preco_oferta))} cada`;

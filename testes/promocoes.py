@@ -31,7 +31,7 @@ with sync_playwright() as pw:
     entrar(pg, U1)
     pg.wait_for_selector('.card[data-id="106"]')
     a = txt(pg, '.card[data-id="106"] .price'); b = txt(pg, '.card[data-id="107"] .price'); c = txt(pg, '.card[data-id="109"] .price')
-    checar('R$ 15,00' in a and 'Oferta −25%' in a and 'R$ 20,00' in a and 'Restam 30' in a and 'Até 20/12 às 18:00' in a, f'oferta valendo no cartão: {a}')
+    checar('R$ 15,00' in a and '25% OFF' in a and 'De R$ 20,00' in a and 'Restam 30' in a and 'Oferta válida até 20/12 às 18:00' in a, f'oferta valendo no cartão: {a}')
     checar(pg.locator('.card[data-id="106"] s.promo-de').count() == 1, 'preço de antes riscado')
     checar('R$ 18,50' in b and 'Leve 5 e pague R$ 14,00 cada' in b and 'Oferta' not in b and 'Até 31/12' in b and 'às' not in b, f'leve N no cartão: {b}')
     checar('A cada 6, pague R$ 10,00 cada' in c, f'múltiplos no cartão: {c}')
