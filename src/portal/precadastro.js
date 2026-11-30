@@ -55,7 +55,7 @@ export function desenharPreCadastro(o) {
     alvo.innerHTML = '<div class="empty2">Carregando a carteira…</div>';
     try {
       const [r, c] = await Promise.all([o.pre('pre_listar'), o.pre('pre_config_ler').catch(() => null)]);
-      st.lista = r.dados || []; st.cfg = c?.dados || null;
+      st.lista = r.dados || []; st.cfg = c?.dados || null; st.recorte = r.recorte || null;
     } catch (e) { alvo.innerHTML = `<div class="empty2">${esc(e.message)}</div>`; return; }
     pintar();
   }
@@ -68,25 +68,31 @@ export function desenharPreCadastro(o) {
     const soma = (k) => l.reduce((s, c) => s + Number(c[k] || 0), 0);
     const nEntrou = l.filter((c) => situacao(c) !== 'nao').length;
     const pend = soma('cong_pendentes'); const grav = soma('cong_gravados'); const fora = soma('cong_fora');
+    // Vendedor (não é administrador do painel): a função já mandou só os clientes da carteira dele no G360.
+    const rec = st.recorte; const adm = !rec;
+    const notaRecorte = rec ? `<div class="hint" style="margin:6px 0 0">${rec.vendedores.length
+      ? `Mostrando só os clientes de <b>${esc(rec.vendedores.join(', '))}</b> (vendedores ligados ao seu usuário no G360).`
+      : 'Seu usuário não está ligado a nenhum vendedor no G360, então nenhum cliente aparece aqui. Peça ao administrador para ligar o seu usuário ao seu vendedor no G360.'}</div>` : '';
     alvo.innerHTML = `<div class="panel" style="margin:12px 16px;padding:14px 16px">
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:16px">👥 Carteira do portal</b>
           <span class="hint" style="margin:0">${l.length} cliente${l.length === 1 ? '' : 's'} · <b style="color:var(--lima)">${nEntrou} já entraram</b> · ${l.length - nEntrou} ainda não</span>
           <span style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
-            ${grav ? '<button class="tool ab" id="preMg" type="button">📉 Margem dos congelados</button>' : ''}
-            <button class="tool ab" id="preImp" type="button">📥 Importar lote</button>
-            ${pend ? `<button class="btn pri" id="preCong" type="button" style="height:36px">❄ Congelar no G360 (${pend.toLocaleString('pt-BR')} pendentes)</button>` : ''}</span></div>
+            ${grav && adm ? '<button class="tool ab" id="preMg" type="button">📉 Margem dos congelados</button>' : ''}
+            ${adm ? '<button class="tool ab" id="preImp" type="button">📥 Importar lote</button>' : ''}
+            ${pend && adm ? `<button class="btn pri" id="preCong" type="button" style="height:36px">❄ Congelar no G360 (${pend.toLocaleString('pt-BR')} pendentes)</button>` : ''}</span></div>
         ${l.length ? `<div class="hint" style="margin:6px 0 0">Preços do lote: <b style="color:var(--lima)">${grav.toLocaleString('pt-BR')} congelados no G360</b> · ${pend.toLocaleString('pt-BR')} pendentes${fora ? ` · ${fora.toLocaleString('pt-BR')} ficaram de fora (veja em ❄ Preços do cliente)` : ''}</div>` : ''}
-        <label class="isen" style="margin-top:8px"><input type="checkbox" id="preTrava" ${st.cfg?.pre_conferir_contato ? 'checked' : ''}> No "Quero ser cliente", só criar a senha se o WhatsApp ou o e-mail digitado for o da ficha no G360</label>
+        ${notaRecorte}
+        ${adm ? `<label class="isen" style="margin-top:8px"><input type="checkbox" id="preTrava" ${st.cfg?.pre_conferir_contato ? 'checked' : ''}> No "Quero ser cliente", só criar a senha se o WhatsApp ou o e-mail digitado for o da ficha no G360</label>` : ''}
         <div class="hint" style="margin:2px 0 0">Quem está nesta lista cria a senha no próprio formulário ("Quero ser cliente" ou "Pedir acesso") e já entra vendo a Minha Lista e os preços dele, sem e-mail e sem aprovação.</div>
         <div id="preBox" aria-live="polite"></div></div>
       ${l.length ? `<div class="afil" style="padding:0 16px"><div class="search"><input id="preQ" type="search" placeholder="Buscar por nome, código, CNPJ/CPF, cidade ou vendedor…" value="${esc(st.q)}" aria-label="Buscar cliente da carteira"></div>
         <select id="preF" aria-label="Situação"><option value="">Todos</option><option value="nao" ${st.filtro === 'nao' ? 'selected' : ''}>Ainda não entraram</option><option value="entrou" ${st.filtro === 'entrou' ? 'selected' : ''}>Entraram</option><option value="comprou" ${st.filtro === 'comprou' ? 'selected' : ''}>Compraram pelo portal</option><option value="pend" ${st.filtro === 'pend' ? 'selected' : ''}>Com preço pendente</option></select>
         <select id="preCv" aria-label="Curva do cliente"><option value="">Todas as curvas</option>${['A', 'B', 'C'].map((k) => `<option value="${k}" ${st.curva === k ? 'selected' : ''}>Curva ${k} (${l.filter((c) => c.curva === k).length})</option>`).join('')}</select></div>
-        <div id="preLinhas"></div>` : '<div class="empty2" style="margin:0 16px 16px">Nenhum cliente na carteira ainda. Clique em "📥 Importar lote" e escolha os dois arquivos do lote.</div>'}`;
-    $('preImp').onclick = abrirImportar;
+        <div id="preLinhas"></div>` : (adm ? '<div class="empty2" style="margin:0 16px 16px">Nenhum cliente na carteira ainda. Clique em "📥 Importar lote" e escolha os dois arquivos do lote.</div>' : '<div class="empty2" style="margin:0 16px 16px">Nenhum cliente da sua carteira está nesta lista.</div>')}`;
+    $('preImp')?.addEventListener('click', abrirImportar);
     $('preMg')?.addEventListener('click', painelMargem);
     $('preCong')?.addEventListener('click', abrirCongelar);
-    $('preTrava').onchange = async (e) => {
+    if ($('preTrava')) $('preTrava').onchange = async (e) => {
       const v = e.target.checked; e.target.disabled = true;
       try { st.cfg = (await o.pre('pre_config_salvar', { pre_conferir_contato: v })).dados; toast(v ? 'Trava ligada: o formulário confere o WhatsApp ou o e-mail' : 'Trava desligada'); }
       catch (er) { e.target.checked = !v; toast(er.message); } finally { e.target.disabled = false; }

@@ -849,8 +849,22 @@ export async function desenharCatalogo() {
     // Cliente de executivo com produtos escondidos: a lista vem antes dos produtos (no máximo 2,5 s).
     adiantarVitrine();
     const esquecer = () => { vitrine = null; busca = null; esquecerBuscasRecentes(); };
-    if (await carregarOcultosComprador(() => { esquecer(); desenharCatalogo(); })) esquecer();
-    const r = filtros.q ? await resultadoBusca() : await resultadoVitrine();
+    const ocultosP = carregarOcultosComprador(() => { esquecer(); desenharCatalogo(); });
+    let r;
+    if (filtros.q) {
+      // Busca: a API é consultada junto com a lista de escondidos (antes, esperava o vínculo do Supabase primeiro).
+      // Se a lista esconder algo, tira esses produtos do resultado já calculado, sem consultar a API de novo.
+      const [mudou, rr] = await Promise.all([ocultosP, resultadoBusca()]);
+      r = rr;
+      if (mudou && busca) {
+        busca.itens = busca.itens.filter((p) => !oculto(p)); busca.semEstoque = busca.itens.filter((p) => !temEstoque(p)).length;
+        buscasRecentes.clear(); vitrine = null;
+        r = await resultadoBusca();
+      }
+    } else {
+      if (await ocultosP) esquecer();
+      r = await resultadoVitrine();
+    }
     if (idsP) { await idsP; desenharTopo(); }
     if (meu !== buscaN) return;
     grid.classList.remove('buscando');

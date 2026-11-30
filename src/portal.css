@@ -1089,3 +1089,8 @@ body:has(#drawer.open) #souzinha-widget:not(.sz-open),
 body:has(.mod.open) #souzinha-widget:not(.sz-open) { display: none !important; }
 /* "Quando pagar": a bolinha não encolhe quando o texto quebra em várias linhas. */
 #cPagar .pay input[type=radio] { flex: none; }
+
+/* Painel: aba sem permissão some do menu (o estilo do botão tinha display próprio e vencia o atributo hidden),
+   e o título do grupo some quando nenhuma aba dele está liberada. */
+#vAdm .atabs [data-at][hidden], #eqBar [data-eq][hidden] { display: none !important; }
+#vAdm .atabs .amg:not(:has([data-at]:not([hidden]))) { display: none !important; }

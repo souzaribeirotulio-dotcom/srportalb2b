@@ -2,9 +2,9 @@
    Função precadastro-g360: pré-cadastro em lote do portal (decisão da Souza Ribeiro em 27/11/2026),
    para a aba Clientes → Carteira do portal do painel, com o MESMO login do G360.
 
-   Igual à painel-g360: o navegador manda o token do operador (op_...), a função confere o token
-   na própria API do G360 (POST operadores/produtos/busca, limite 1) e só então lê/grava com a
-   chave secreta, sempre recortada pela loja. Os preços NÃO são gravados aqui: o painel grava cada
+   O navegador manda o token do operador (op_...); a função confere o operador na própria API do G360
+   (GET operadores/me), confere as permissões do painel dele (painel_permissoes_efetivas) e só então
+   lê/grava com a chave secreta, sempre recortada pela loja. Vendedor só vê os clientes da carteira dele. Os preços NÃO são gravados aqui: o painel grava cada
    um no G360 com o login do operador e esta função só guarda o andamento.
 
    Tabelas: portal_pre_cadastro, portal_pre_congelados, minha_lista, view portal_pre_resumo e
@@ -28,39 +28,53 @@ const admin = createClient(obrigatoria("SUPABASE_URL"), chave, {
 });
 
 const tokenOperador = /^op_[A-Za-z0-9_-]{43}$/;
-const conferidos = new Map<string, number>();
 const CONFERENCIA_MS = 60_000;
 
 async function resumo(t: string): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t))), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** true = token do operador válido nesta loja; false = recusado; lança se a API não respondeu. */
-async function conferir(token: string): Promise<boolean> {
+type Operador = { ate: number; codigo: number; vendedores: string[] };
+const operadores = new Map<string, Operador>();
+const normal = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+/** Operador do token (GET operadores/me): o código e os vendedores da carteira dele no G360.
+ *  null = sessão encerrada; lança se a API não respondeu. O código vem sempre desta resposta, nunca do navegador. */
+async function operador(token: string): Promise<Operador | null> {
   const h = await resumo(token);
-  const ate = conferidos.get(h);
-  if (ate && ate > Date.now()) return true;
-  const r = await fetch(`${api.href.replace(/\/$/, "")}/b2b/v1/lojas/${loja}/operadores/produtos/busca`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ limite: 1 }),
-    redirect: "error",
-    signal: AbortSignal.timeout(10_000),
+  const c = operadores.get(h);
+  if (c && c.ate > Date.now()) return c;
+  const r = await fetch(`${api.href.replace(/\/$/, "")}/b2b/v1/lojas/${loja}/operadores/me`, {
+    headers: { Authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(10_000),
   });
-  let codigo = "";
-  if (!r.ok) { try { codigo = String((await r.json())?.erro?.codigo ?? ""); } catch { /* sem corpo */ } } else await r.body?.cancel();
-  if (r.ok || (r.status === 403 && codigo === "OPERADOR_SEM_ACESSO")) {
-    conferidos.set(h, Date.now() + CONFERENCIA_MS);
-    if (conferidos.size > 500) for (const [k, v] of conferidos) if (v < Date.now()) conferidos.delete(k);
-    return true;
-  }
-  if (r.status === 401) { conferidos.delete(h); return false; }
-  throw new Error(`api ${r.status} ${codigo}`);
+  if (r.status === 401) { operadores.delete(h); await r.body?.cancel(); return null; }
+  if (!r.ok) { await r.body?.cancel(); throw new Error(`api ${r.status}`); }
+  const d = (await r.json())?.dados;
+  if (!Number.isSafeInteger(d?.operador?.codigo)) throw new Error("me sem operador");
+  const vendedores = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { nome?: unknown }) => normal(String(v?.nome ?? ""))).filter(Boolean);
+  const v = { ate: Date.now() + CONFERENCIA_MS, codigo: d.operador.codigo as number, vendedores };
+  operadores.set(h, v);
+  if (operadores.size > 500) for (const [k, x] of operadores) if (x.ate < Date.now()) operadores.delete(k);
+  return v;
+}
+
+/* Quem pode o quê (permissões do painel, conferidas aqui e não só escondendo abas):
+   - ver a carteira e os preços de um cliente: aba Clientes ("cli"); quem não é administrador do painel
+     ("permissoes") só vê os clientes dos vendedores ligados a ele no G360 (coluna vendedores do lote);
+   - importar o lote, mudar a configuração e congelar o lote no G360: só o administrador do painel;
+   - atualizar um congelado: Preços congelados ("cong"); margem dos congelados: Margens ("mrg") ou "cong". */
+const SO_ADMIN = new Set(["pre_config_salvar", "pre_importar_clientes", "pre_importar_itens", "pre_congelados_pendentes", "pre_congelados_produtos", "pre_congelados_marcar"]);
+const PRECISA: Record<string, string[]> = {
+  pre_config_ler: ["cli"], pre_listar: ["cli"], pre_congelados_cliente: ["cli", "cong"],
+  pre_congelado_atualizar: ["cong", "visita"], pre_congelados_gravados: ["mrg", "cong"],
+};
+function daCarteira(vendedoresDoCliente: unknown, op: Operador): boolean {
+  const nomes = String(vendedoresDoCliente ?? "").split(",").map((x) => normal(x)).filter(Boolean);
+  return nomes.some((n) => op.vendedores.includes(n));
 }
 
 const texto = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
-async function executar(acao: string, d: Record<string, unknown>): Promise<[number, unknown]> {
+async function executar(acao: string, d: Record<string, unknown>, op: Operador, admin_: boolean): Promise<[number, unknown]> {
   if (acao === "pre_config_ler") {
     const { data, error } = await admin.from("portal_config").select("pre_conferir_contato").eq("loja", loja).maybeSingle();
     if (error) throw error;
@@ -137,7 +151,9 @@ async function executar(acao: string, d: Record<string, unknown>): Promise<[numb
     const { data: peds } = await admin.from("portal_eventos").select("comprador_codigo, valor").eq("loja", loja).eq("tipo", "pedido").limit(20000);
     const porCod = new Map<number, { pedidos: number; valor: number }>();
     for (const p of peds ?? []) { const c = Number(p.comprador_codigo); const r = porCod.get(c) ?? { pedidos: 0, valor: 0 }; r.pedidos++; r.valor = Math.round((r.valor + Number(p.valor || 0)) * 100) / 100; porCod.set(c, r); }
-    return [200, { dados: linhas.map((l) => ({ ...l, tipo: String(l.documento ?? "").length === 11 ? "CPF" : "CNPJ", ...(porCod.get(Number(l.comprador_codigo)) ?? { pedidos: 0, valor: 0 }) })) }];
+    const visiveis = admin_ ? linhas : linhas.filter((l) => daCarteira(l.vendedores, op));
+    return [200, { dados: visiveis.map((l) => ({ ...l, tipo: String(l.documento ?? "").length === 11 ? "CPF" : "CNPJ", ...(porCod.get(Number(l.comprador_codigo)) ?? { pedidos: 0, valor: 0 }) })),
+      recorte: admin_ ? null : { vendedores: op.vendedores, total: linhas.length } }];
   }
   if (acao === "pre_congelados_pendentes") {
     const limite = Math.min(500, Math.max(1, Math.trunc(Number(d.limite) || 200)));
@@ -219,6 +235,10 @@ async function executar(acao: string, d: Record<string, unknown>): Promise<[numb
   if (acao === "pre_congelados_cliente") {
     const comprador = Number(d.comprador);
     if (!Number.isSafeInteger(comprador) || comprador <= 0) return [400, { mensagem: "Cliente inválido." }];
+    if (!admin_) {
+      const { data: cli } = await admin.from("portal_pre_cadastro").select("vendedores").eq("loja", loja).eq("comprador_codigo", comprador).maybeSingle();
+      if (cli && !daCarteira(cli.vendedores, op)) return [403, { mensagem: "Este cliente não é da sua carteira." }];
+    }
     const { data, error } = await admin.from("portal_pre_congelados").select("produto_id, sku, unidade_venda, valor, inicio, fim, data_venda, nf_origem, situacao, obs").eq("loja", loja).eq("comprador_codigo", comprador).order("sku").limit(2000);
     if (error) throw error;
     return [200, { dados: data ?? [] }];
@@ -246,14 +266,23 @@ Deno.serve(async (req) => {
   } catch { return json(400, { mensagem: "Pedido inválido." }); }
   const token = typeof corpo.token === "string" ? corpo.token : "";
   if (!tokenOperador.test(token)) return json(401, { mensagem: "Sua sessão do painel terminou. Entre novamente." });
+  let op: Operador | null;
   try {
-    if (!(await conferir(token))) return json(401, { mensagem: "Sua sessão do painel terminou. Entre novamente." });
+    op = await operador(token);
+    if (!op) return json(401, { mensagem: "Sua sessão do painel terminou. Entre novamente." });
   } catch (e) {
     console.warn("precadastro-g360: conferência falhou:", String((e as Error)?.message ?? e).slice(0, 120));
     return json(503, { mensagem: "Não foi possível conferir o acesso agora. Tente de novo em instantes." });
   }
   try {
-    const [s, b] = await executar(String(corpo.acao || ""), (corpo.dados ?? {}) as Record<string, unknown>);
+    const acao = String(corpo.acao || "");
+    const { data: perms, error: ep } = await admin.rpc("painel_permissoes_efetivas", { p_loja: loja, p_codigo: op.codigo });
+    if (ep) throw ep;
+    const lista: string[] = Array.isArray(perms) ? perms.map(String) : [];
+    const ehAdmin = lista.includes("permissoes");
+    if (SO_ADMIN.has(acao) && !ehAdmin) return json(403, { mensagem: "Só o administrador do painel pode fazer isso." });
+    if (PRECISA[acao] && !ehAdmin && !PRECISA[acao].some((p) => lista.includes(p))) return json(403, { mensagem: "Seu usuário não tem acesso a esta área do painel." });
+    const [s, b] = await executar(acao, (corpo.dados ?? {}) as Record<string, unknown>, op, ehAdmin);
     return json(s, b);
   } catch (e) {
     console.warn("precadastro-g360: falha no banco", String(corpo.acao || ""), String((e as { code?: string })?.code ?? ""), String((e as Error)?.message ?? "").slice(0, 160));
