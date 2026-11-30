@@ -55,7 +55,7 @@ export function desenharPreCadastro(o) {
     alvo.innerHTML = '<div class="empty2">Carregando a carteira…</div>';
     try {
       const [r, c] = await Promise.all([o.pre('pre_listar'), o.pre('pre_config_ler').catch(() => null)]);
-      st.lista = r.dados || []; st.cfg = c?.dados || null; st.recorte = r.recorte || null; st.sem = r.sem_vendedor || [];
+      st.lista = r.dados || []; st.cfg = c?.dados || null; st.recorte = r.recorte || null; st.sem = r.sem_vendedor || []; st.credito = r.credito || null;
     } catch (e) { alvo.innerHTML = `<div class="empty2">${esc(e.message)}</div>`; return; }
     pintar();
   }
@@ -131,8 +131,8 @@ export function desenharPreCadastro(o) {
         return `<div class="crow2" data-cod="${esc(c.comprador_codigo)}"><div class="nm"><b>${c.curva ? `<span class="mk" style="background:${c.curva === 'A' ? 'rgba(178,224,74,.22);color:var(--lima)' : 'rgba(255,255,255,.08)'};margin-right:6px">${esc(c.curva)}</span>` : ''}${esc(c.nome)}</b><small>${esc(c.tipo)} ${esc(c.documento || '')} · ${esc(c.cidade || '—')} · ${c.vendedor_codigo ? `Vendedor: <b>${esc(c.vendedor_nome || `cód. ${c.vendedor_codigo}`)}</b>` : '<b style="color:#ffb5ac">sem vendedor</b>'} · última compra ${esc(dataBr(c.ultima_compra))}${c.faturamento ? ` · comprou ${esc(brl(c.faturamento))} no período` : ''}</small></div>
           <div class="sm sm2">${esc(c.comprador_codigo)}</div>
           <div class="sm"><b style="color:${cor}">${esc(rot)}</b>${c.ultimo_acesso ? `<small style="display:block">último acesso ${esc(new Date(c.ultimo_acesso).toLocaleDateString('pt-BR'))}</small>` : ''}${c.pedidos ? `<small style="display:block">${c.pedidos} pedido${c.pedidos === 1 ? '' : 's'} · ${esc(brl(c.valor))}</small>` : ''}</div>
-          <div class="sm">${Number(c.itens_lista)} na lista<small style="display:block">❄ ${Number(c.cong_gravados)} congelados${Number(c.cong_pendentes) ? ` · ${Number(c.cong_pendentes)} pendentes` : ''}</small></div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="tool ab" data-fi type="button">📋 Ficha</button>${st.recorte ? '' : '<button class="tool ab" data-vd type="button">👤 Vendedor</button>'}<button class="tool ab" data-ml type="button">⭐ Minha Lista</button><button class="tool ab" data-pr type="button">❄ Preços</button><button class="tool ab" data-pg type="button">💳 Pagamento</button></div></div>
+          <div class="sm">${Number(c.itens_lista)} na lista<small style="display:block">❄ ${Number(c.cong_gravados)} congelados${Number(c.cong_pendentes) ? ` · ${Number(c.cong_pendentes)} pendentes` : ''}</small>${htmlCredito(c)}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="tool ab" data-fi type="button">📋 Ficha</button>${st.recorte ? '' : '<button class="tool ab" data-vd type="button">👤 Vendedor</button><button class="tool ab" data-lc type="button">💳 Limite</button>'}<button class="tool ab" data-ml type="button">⭐ Minha Lista</button><button class="tool ab" data-pr type="button">❄ Preços</button><button class="tool ab" data-pg type="button">💳 Pagamento</button></div></div>
           <div data-det="${esc(c.comprador_codigo)}" hidden style="padding:0 16px 12px"></div>`;
       }).join('') : '<div class="empty2">Nenhum cliente com esse filtro.</div>')
       + (paginas > 1 ? `<div class="row" style="justify-content:center;gap:8px;padding:12px"><button class="tool" id="preAnt" ${st.pagina === 1 ? 'disabled' : ''}>‹ Anterior</button><span class="hint" style="margin:0">Página ${st.pagina} de ${paginas}</span><button class="tool" id="preProx" ${st.pagina === paginas ? 'disabled' : ''}>Próxima ›</button></div>` : '');
@@ -145,6 +145,7 @@ export function desenharPreCadastro(o) {
       row.querySelector('[data-ml]').onclick = () => { o.montarLista({ codigo: cod, nome: c.nome }); };
       row.querySelector('[data-fi]').onclick = () => o.abrirFicha?.(cod);
       if (row.querySelector('[data-vd]')) row.querySelector('[data-vd]').onclick = () => alternar('vd', () => escolherVendedor(det, c));
+      if (row.querySelector('[data-lc]')) row.querySelector('[data-lc]').onclick = () => alternar('lc', () => editarLimite(det, c));
       row.querySelector('[data-pr]').onclick = () => alternar('pr', () => precosDoCliente(det, c));
       row.querySelector('[data-pg]').onclick = () => alternar('pg', () => {
         det.innerHTML = '<div class="panel" style="margin:0;padding:12px 14px"><b>Formas de pagamento no portal</b><small class="hint" style="display:block;margin:2px 0 8px">Desmarque para esconder deste cliente. Para esconder de todos, use Configurações.</small><div data-cond-box></div></div>';
@@ -184,6 +185,32 @@ export function desenharPreCadastro(o) {
         }
       };
     });
+  }
+
+  /** Crédito do portal na linha: em aberto (Contas a Receber do G360) contra o limite; vencido em vermelho. */
+  function htmlCredito(c) {
+    if (c.credito_limite === undefined) return '';
+    const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const venc = Number(c.credito_vencido) > 0; const estourou = Number(c.credito_em_aberto) >= Number(c.credito_limite);
+    return `<small style="display:block;color:${venc || estourou ? '#ff8a8a' : 'var(--tx3)'}">💳 ${esc(brl(c.credito_em_aberto))} em aberto de ${esc(brl(c.credito_limite))}${c.credito_limite_padrao ? ' (padrão)' : ''}${venc ? ` · <b>${esc(brl(c.credito_vencido))} vencido</b>` : ''}</small>`;
+  }
+
+  /** Administrador: limite de crédito do portal deste cliente (vazio = volta para o padrão). */
+  function editarLimite(det, c) {
+    const padrao = st.credito?.padrao ?? 2500;
+    det.innerHTML = `<div class="panel" style="margin:0;padding:12px 14px"><b>Limite para compra a prazo no portal</b>
+      <small class="hint" style="display:block;margin:2px 0 8px">Boleto e prazo só dentro do limite e sem título vencido; Pix e cartão à vista continuam liberados. Deixe vazio para usar o padrão (${esc(Number(padrao).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))}). Em aberto atualizado de hora em hora pelo Contas a Receber do G360${st.credito?.sinc_em ? ` (último: ${esc(new Date(st.credito.sinc_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))})` : ''}.</small>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="inp" data-lv inputmode="decimal" placeholder="${esc(String(padrao))}" value="${c.credito_limite_padrao ? '' : esc(String(c.credito_limite).replace('.', ','))}" style="max-width:180px" aria-label="Limite em reais">
+      <button class="btn pri" data-lok type="button" style="height:38px">Salvar</button></div></div>`;
+    det.querySelector('[data-lok]').onclick = async (ev) => {
+      const b = ev.currentTarget; const v = det.querySelector('[data-lv]').value.trim().replace(/\./g, '').replace(',', '.');
+      b.disabled = true;
+      try {
+        await o.pre('pre_limite_definir', { comprador: Number(c.comprador_codigo), limite: v === '' ? null : v });
+        c.credito_limite = v === '' ? padrao : Number(v); c.credito_limite_padrao = v === '';
+        toast('Limite salvo ✓'); linhas();
+      } catch (e) { if (e.status === 401) { o.aoSessaoEncerrada?.(e); return; } toast(e.message); b.disabled = false; }
+    };
   }
 
   /** Administrador: escolhe, troca ou tira o vendedor do cliente (lista de vendedores do G360). */

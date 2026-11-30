@@ -21,11 +21,13 @@ import { formularioEndereco } from './endereco.js';
 import { podeConvidar, montarConvite } from '../ui/oferta-avisos.js';
 import { avisarEvento } from '../api/push.js';
 import { linhaPromoRevisao, ofertaValendo } from './promocao.js';
+import { meuCredito, condicaoAPrazo, bloqueioCredito } from '../estado/credito.js';
 import { pagamentoDisponivel, criarPagamento, situacaoPagamentos, vincularPagamento, falhaPagamento, condicaoPermitePagarAgora } from '../api/pagamentos.js';
 
 const escolha = { modalidade: null, endereco_id: null, condicao_id: null, observacao: '' };
 let opcoes = null;
 let revisao = null;      // { versao, chave, dados, requestId, corpo }
+let credito = null;      // limite e em aberto do comprador (portal_meu_credito); null = não deu para saber
 let pendente = null;     // intenção de envio em curso
 let ctx = null;
 let ocupado = false;
@@ -39,7 +41,7 @@ const CREDITO = { liberado: 'Crédito liberado', aviso: 'Atenção ao crédito',
 
 export function limparCheckout() {
   Object.assign(escolha, { modalidade: null, endereco_id: null, condicao_id: null, observacao: '' });
-  opcoes = null; revisao = null; pendente = null; pagar = 'entrega'; cfgPag = null; retomadaFeita = false;
+  opcoes = null; revisao = null; credito = null; pendente = null; pagar = 'entrega'; cfgPag = null; retomadaFeita = false;
 }
 
 const chaveEscolha = () => JSON.stringify(escolha);
@@ -76,6 +78,7 @@ export async function abrirCheckout(contexto) {
   box.innerHTML = `${cabecalho()}<div class="empty2">Carregando as opções de entrega e pagamento…</div>`;
   // "Pagar agora" (Mercado Pago): a consulta corre junto; sem resposta, o pedido segue como sempre.
   pagamentoDisponivel(sessao.token).then((c) => { cfgPag = c; if (revisaoValida() && $('cResumo')) desenharResumo(); });
+  meuCredito().then((c) => { credito = c; if (revisaoValida() && $('cResumo')) desenharResumo(); });
   try {
     const dados = await consultarOpcoes(sessao.token);
     // Condições que a equipe escondeu no painel (para todos ou só para este cliente). O G360 continua decidindo o que é liberado.
@@ -183,6 +186,13 @@ async function revisar() {
   }
 }
 
+/** Compra a prazo fora do limite do portal (ou com título vencido): o aviso e o motivo, senão null. */
+function travaCredito() {
+  const r = revisao?.dados; if (!r) return null;
+  const cond = (opcoes?.pagamento?.condicoes || []).find((c) => Number(c.id) === Number(r.pagamento?.condicao_id ?? escolha.condicao_id));
+  return condicaoAPrazo(cond) ? bloqueioCredito(credito, r.total) : null;
+}
+
 function desenharResumo() {
   const r = revisao.dados;
   const bloqueado = sessao.comprador?.compra_bloqueada === true;
@@ -202,6 +212,7 @@ function desenharResumo() {
     ${r.pagamento?.parcelas?.length ? `<div class="hint">${r.pagamento.parcelas.map((p) => `${p.numero}ª parcela ${esc(dataBr(p.vencimento))}: ${esc(dinheiro(p.valor))}`).join(' · ')}</div>`
       : r.pagamento?.parcelas_a_definir ? '<div class="hint">Parcelas definidas depois pela Souza Ribeiro.</div>' : ''}
     ${r.credito?.situacao ? `<div class="rv-aviso ${r.credito.situacao === 'liberado' ? '' : 'bad'}"><b>${esc(CREDITO[r.credito.situacao] || '')}</b>${r.credito.mensagem ? ` — ${esc(r.credito.mensagem)}` : ''}</div>` : ''}
+    ${travaCredito() ? `<div class="rv-aviso bad"><b>Limite para compra a prazo</b> — ${esc(travaCredito().texto)}</div>` : ''}
     ${htmlPendencias(r.pendencias)}
     ${bloqueado ? '<div class="rv-aviso bad">Seu cadastro está com compras bloqueadas: não é possível enviar o pedido.</div>' : ''}
     ${!r.pode_enviar && !bloqueado ? `<div class="hint">${soFornecedor ? 'Essa pendência depende da Souza Ribeiro. Escolha outra opção (por exemplo, Retirada) ou fale com o seu vendedor.' : 'Ajuste o que está indicado acima: a revisão é refeita sozinha.'}</div>` : ''}`;
@@ -218,7 +229,7 @@ function desenharResumo() {
     caixaPagar.querySelectorAll('input[name=qp]').forEach((x) => x.onchange = () => { pagar = x.value; rotuloBotao(); });
   }
   rotuloBotao();
-  const ok = $('cOk'); if (ok) ok.disabled = !(r.pode_enviar && !bloqueado && !semCondicao && revisaoValida());
+  const ok = $('cOk'); if (ok) ok.disabled = !(r.pode_enviar && !bloqueado && !semCondicao && revisaoValida() && !travaCredito());
 }
 
 /** "Pagar agora" só com o recurso ligado, total fechado (sem frete a combinar) e condição Pix / crédito / débito à vista. */
@@ -260,7 +271,7 @@ async function irParaPagamento() {
 }
 
 async function enviar() {
-  if (!revisaoValida() || !revisao.dados.pode_enviar || sessao.comprador?.compra_bloqueada) return;
+  if (!revisaoValida() || !revisao.dados.pode_enviar || sessao.comprador?.compra_bloqueada || travaCredito()) return;
   if (opcoes?.pagamento?.exigido !== 'nenhum' && opcoes?.pagamento?.escondidasTodas) return;
   if (pagar === 'agora' && podePagarAgora()) { irParaPagamento(); return; }
   const corpo = { ...revisao.corpo, assinatura: revisao.dados.assinatura };
