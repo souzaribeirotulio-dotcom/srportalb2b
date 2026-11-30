@@ -6,7 +6,7 @@
    catálogo autenticado; ao sair, estes dados públicos voltam do zero.
    ===================================================================== */
 import { listarVitrine, listarMarcasVitrine, urlVitrine } from '../api/g360.js';
-import { carregarExibicao, apresentar, codigosDaCategoria, codigosDoFiltro, pesoCurva, oculto, categorias as categoriasPortal, codigosAtivosPublicos, esquecerAtivosPublicos } from '../catalogo/exibicao.js';
+import { carregarExibicao, apresentar, codigosDaCategoria, codigosDoFiltro, pesoCurva, oculto, categorias as categoriasPortal, codigosAtivosPublicos, esquecerAtivosPublicos, caminhoDoFiltro, departamentoPrincipal } from '../catalogo/exibicao.js';
 import { buscarLocal, variacoes, corrigirBusca, nomeBate, variacoesMedida } from '../catalogo/busca.js';
 import { esc } from './comum.js';
 
@@ -73,6 +73,12 @@ export async function resultadoPublico(filtros) {
           if (!t.length && filtros.grupo) { t = await tentar(certo, ''); g = filtros.grupo; }
           if (t.length) { itens = t; aviso = { corrigida: certo, grupo: g }; }
         }
+      }
+      if (aviso?.grupo) {
+        // Nada no departamento aberto: a tela vai para o departamento dos resultados (todos de um só) ou para o catálogo todo.
+        aviso.para = departamentoPrincipal(itens);
+        if (aviso.para) { aviso.fora = itens.filter((p) => p.categoria !== aviso.para).length; itens = itens.filter((p) => p.categoria === aviso.para); }
+        aviso.grupo = caminhoDoFiltro(filtros).slice(-1)[0] || aviso.grupo;
       }
       cache.set(chave, { itens, total: itens.length, aviso });
     }

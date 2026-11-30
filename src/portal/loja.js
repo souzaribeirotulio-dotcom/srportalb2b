@@ -9,7 +9,7 @@ import { carregarOcultosComprador, carregarOcultosVisitante } from '../estado/oc
 import Decimal from 'decimal.js';
 import { registrarBusca, registrarAcesso, limparEventosSessao } from '../estado/eventos.js';
 import { desenho } from './desenhos.js';
-import { carregarExibicao, categorias as categoriasPortal, codigosDaCategoria, codigosDoFiltro, secoesDe, caminhoDoFiltro, secaoPorId, codigosDaSecao, filtroDoEndereco, enderecoDoFiltro, apresentar, pesoCurva, compararPorTipo, oculto, soEstoque, abaixoDoMinimo, estoqueMinimoAtual, codigosAtivosPublicos } from '../catalogo/exibicao.js';
+import { carregarExibicao, categorias as categoriasPortal, codigosDaCategoria, codigosDoFiltro, secoesDe, caminhoDoFiltro, secaoPorId, codigosDaSecao, filtroDoEndereco, enderecoDoFiltro, apresentar, pesoCurva, compararPorTipo, oculto, soEstoque, abaixoDoMinimo, estoqueMinimoAtual, codigosAtivosPublicos, departamentoPrincipal } from '../catalogo/exibicao.js';
 
 import { buscarLocal, temEstoque, variacoes, corrigirBusca, nomeBate, variacoesMedida } from '../catalogo/busca.js';
 import { listarProdutos, buscarProdutos, listarMarcas, produtosPorIds } from '../api/g360.js';
@@ -82,6 +82,11 @@ function montar() {
   });
   $('tbConta').addEventListener('click', () => (sessao.ativa ? abrirConta() : abrirLogin()));
   $('heroCadB').addEventListener('click', () => abrirCadastro(ctxCadastro()));
+  // "Ver também N de outros departamentos" (busca que mudou de departamento): a mesma busca no catálogo inteiro.
+  $('cnt')?.addEventListener('click', (e) => {
+    if (!e.target.closest('[data-busca-tudo]')) return;
+    filtros.grupo = ''; filtros.secao = ''; filtros.pagina = 1; marcarEndereco(); desenharChips(); desenharCatalogo();
+  });
   $('heroEntrar').addEventListener('click', () => abrirLogin());
   $('heroAcesso').addEventListener('click', () => abrirCadastro(ctxCadastro(), { jaCliente: true }));
   window.addEventListener('g360:cadastro-enviado', pintarChamadaCadastro);
@@ -492,7 +497,7 @@ export function htmlAviso(aviso) {
   if (!aviso) return '';
   const partes = [];
   if (aviso.corrigida) partes.push(`Você quis dizer <b>“${esc(aviso.corrigida)}”</b>? Mostrando os resultados.`);
-  if (aviso.grupo) partes.push(`Nada em ${esc(aviso.grupo)}: mostrando de todo o catálogo.`);
+  if (aviso.grupo) partes.push(aviso.para ? `Nada em ${esc(aviso.grupo)}: mostrando em <b>${esc(aviso.para)}</b>.${aviso.fora ? ` <button type="button" class="link-aviso" data-busca-tudo>Ver também ${aviso.fora === 1 ? '1 de outro departamento' : `${aviso.fora} de outros departamentos`}</button>` : ''}` : `Nada em ${esc(aviso.grupo)}: mostrando de todo o catálogo.`);
   return `<span class="g360-aviso-busca">${partes.join(' ')}</span> `;
 }
 
@@ -631,9 +636,18 @@ async function buscarItens(q, grupo) {
   return { todos, falha };
 }
 
+/** A busca não achou nada no departamento aberto, mas achou no catálogo: a tela vai para o departamento dos
+ *  resultados (ou para o catálogo inteiro, se são de vários), em vez de ficar com o título e as seções do antigo. */
+function irParaDepartamentoDaBusca(dep) {
+  filtros.grupo = dep || ''; filtros.secao = '';
+  const destino = enderecoDoFiltro(filtros) || '/';
+  if ((location.pathname.replace(/\/+$/, '') || '/') !== destino) history.replaceState(history.state, '', destino + location.search + location.hash);
+  tituloDaPagina(); desenharChips();
+}
+
 /** Busca: nomes do portal (tolerante) + busca da API (código, EAN, aplicação); com estoque primeiro. */
 async function resultadoBusca() {
-  const chave = `${sessao.token}|${filtros.q}|${filtros.grupo}|${filtros.secao}|${filtros.marca}`;
+  let chave = `${sessao.token}|${filtros.q}|${filtros.grupo}|${filtros.secao}|${filtros.marca}`;
   if (!busca || busca.chave !== chave) {
     const guardada = buscasRecentes.get(chave);
     if (guardada && Date.now() - guardada.t < RECENTE_MS) busca = { chave, itens: [...guardada.itens], semEstoque: guardada.semEstoque, aviso: guardada.aviso, ordem: '' };
@@ -644,16 +658,25 @@ async function resultadoBusca() {
     let aviso = null;
     // As rodadas extras não derrubam a tela: se falharem (fora a sessão encerrada), fica o "nada encontrado".
     const tentar = async (q, g) => { try { return await buscarItens(q, g); } catch (e) { if (e?.status === 401) throw e; return { todos: [], falha: e }; } };
-    if (!r.todos.length && filtros.grupo) { const t = await tentar(filtros.q, ''); if (t.todos.length) { r = t; aviso = { grupo: filtros.grupo }; } }
+    const ondeEstava = caminhoDoFiltro(filtros).slice(-1)[0] || filtros.grupo;
+    if (!r.todos.length && filtros.grupo) { const t = await tentar(filtros.q, ''); if (t.todos.length) { r = t; aviso = { grupo: ondeEstava }; } }
     if (!r.todos.length) {
       const certo = corrigirBusca(filtros.q);
       if (certo) {
         let t = await tentar(certo, filtros.grupo); let g = null;
-        if (!t.todos.length && filtros.grupo) { t = await tentar(certo, ''); g = filtros.grupo; }
+        if (!t.todos.length && filtros.grupo) { t = await tentar(certo, ''); g = ondeEstava; }
         if (t.todos.length) { r = t; aviso = { corrigida: certo, grupo: g }; }
       }
     }
-    const todos = r.todos;
+    let todos = r.todos;
+    // Nada no departamento aberto, mas achou no catálogo: a tela muda para o departamento dos resultados
+    // (todos de um só, como os copos em Descartáveis) ou para o catálogo inteiro, em vez de ficar com o título errado.
+    if (aviso?.grupo) {
+      aviso.para = departamentoPrincipal(todos);
+      if (aviso.para) { const fora = todos.filter((p) => p.categoria !== aviso.para).length; todos = todos.filter((p) => p.categoria === aviso.para); aviso.fora = fora; }
+      irParaDepartamentoDaBusca(aviso.para);
+      chave = `${sessao.token}|${filtros.q}|${filtros.grupo}|${filtros.secao}|${filtros.marca}`;
+    }
     busca = { chave, itens: todos, semEstoque: todos.filter((p) => !temEstoque(p)).length, ordem: '', aviso };
     if (!r.falha) {
       buscasRecentes.set(chave, { itens: [...todos], semEstoque: busca.semEstoque, aviso, t: Date.now() });
@@ -684,6 +707,7 @@ async function desenharCatalogoPublico(grid, pag) {
     if (await carregarOcultosVisitante(() => { limparVisitante(); desenharCatalogo(); })) limparVisitante();
     const r = await resultadoPublico(filtros);
     if (meu !== buscaN || sessao.ativa) return;
+    if (r.aviso?.grupo) irParaDepartamentoDaBusca(r.aviso.para);
     $('cnt').innerHTML = htmlAviso(r.aviso) + mostrando((filtros.pagina - 1) * POR_PAGINA + r.itens.length, r.total, r.aviso?.corrigida || filtros.q) + ' · entre para ver os preços';
     grid.innerHTML = r.itens.length ? r.itens.map(htmlCartaoPublico).join('')
       : `<div class="empty">${filtros.q ? `Nada encontrado para “${esc(filtros.q)}”. Tente outra palavra ou o código do produto.` : 'Nenhum produto nesta seleção.'}</div>`;

@@ -367,3 +367,13 @@ export function caminhoDoFiltro(f) {
 
 /** Curva ABC (importada do G360): A=0, B=1, C=2, sem curva=3. Só ordena; não muda preço nem compra. */
 export function pesoCurva(p) { return { A: 0, B: 1, C: 2 }[(p?.curva ?? registro(p)?.curva) || ''] ?? 3; }
+
+/** Departamento da maioria dos resultados de uma busca (60% ou mais, como os copos em Descartáveis); senão ''.
+ *  Usado quando a busca não acha nada no departamento aberto e a tela precisa ir para outro. */
+export function departamentoPrincipal(itens) {
+  const conta = new Map();
+  for (const p of itens) if (p.categoria) conta.set(p.categoria, (conta.get(p.categoria) || 0) + 1);
+  let melhor = ''; let n = 0;
+  for (const [d, k] of conta) if (k > n) { melhor = d; n = k; }
+  return melhor && itens.length && n / itens.length >= 0.6 && categorias().includes(melhor) ? melhor : '';
+}
