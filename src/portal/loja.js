@@ -138,6 +138,8 @@ function montar() {
     exigirLogin,
     buscar: (texto) => exigirLogin(() => { $('q').value = texto; filtros.q = texto; filtros.pagina = 1; if (ctx.rota === 'cat') desenharCatalogo(); else ctx.ir('/catalogo'); }),
     abrirDetalhe: (p) => abrirDetalheLoja(p),
+    abrirCarrinho: () => exigirLogin(abrirCarrinho),
+    abrirCadastro: () => abrirCadastro(ctxCadastro()),
   });
   $('grid').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.qty input')) { e.preventDefault(); e.target.closest('.card').querySelector('.add')?.click(); } });
   $('dBody').addEventListener('click', cliqueCarrinho);

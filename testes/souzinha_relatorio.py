@@ -12,6 +12,12 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(args=['--no-sandbox'])
     sim = Sim(); pg = br.new_page(viewport={'width': 1280, 'height': 900}); erros = []
     pg.on('pageerror', lambda e: erros.append(str(e))); pg.route('**/*', sim.rota)
+    import json as _j
+    ia = []
+    def falsa_ia(route):
+        ia.append(_j.loads(route.request.post_data or '{}'))
+        route.fulfill(status=200, content_type='application/json', body=_j.dumps({'reply': 'Deixei o botão para você abrir.', 'search_query': '', 'product_codes': [], 'contact_support': False, 'action': 'relatorio_mes:9'}))
+    pg.route('**/api/souzinha', falsa_ia)
     pg.goto(BASE + '/'); pg.wait_for_selector('#grid .card')
     pg.eval_on_selector('#tbConta', 'b => b.click()'); pg.fill('#lgC', U1); pg.fill('#lgS', sim.compradores[U1]['senha']); pg.click('#lgOk')
     pg.wait_for_selector('body.logged #grid .card'); pg.wait_for_selector('#souzinha-widget .sz-fab'); pg.click('#souzinha-widget .sz-fab')
@@ -24,6 +30,10 @@ with sync_playwright() as pw:
     r = falar('quanto gastei em outubro'); checar('Outubro' in r, f'outubro: {r!r}')
     pg.locator('#souzinha-widget .sz-messages button:has-text("Outubro")').last.click()
     pg.wait_for_selector('#relT:has-text("Outubro")', timeout=20000)
+    pg.click('#mRel #relX'); pg.wait_for_timeout(200); pg.click('#souzinha-widget .sz-fab')
+    r = falar('me mostra aquilo de novo mas daquele periodo antigo')
+    checar('Abrir relatório de Setembro' in r, f'ação da IA: {r!r}')
+    checar(ia and ia[-1].get('logado') is True and any('relat' in (h.get('content') or '').lower() for h in ia[-1].get('history', [])), f'contexto para a IA: {ia[-1] if ia else None}')
     checar(not erros, f'erros {erros}')
     br.close()
 print('FALHAS:', falhas) if falhas else print('Souzinha + relatório: todos os testes passaram.')

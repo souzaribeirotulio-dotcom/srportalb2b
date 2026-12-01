@@ -20,7 +20,7 @@ export function iniciarSouzinha(ctx) {
   window.Servicos = window.Servicos || {};
   const perguntar = async ({ message, history, candidates }) => {
     try {
-      const r = await fetch('/api/souzinha', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message, history, candidates }), credentials: 'omit' });
+      const r = await fetch('/api/souzinha', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message, history, candidates, logado: !!sessao.token }), credentials: 'omit' });
       const d = await r.json().catch(() => ({}));
       return r.ok ? d : { error: d.error || 'Não consegui responder agora. Tente novamente em instantes.' };
     } catch { return { error: 'Não foi possível falar com o servidor. Confira a conexão e tente de novo.' }; }
@@ -36,7 +36,7 @@ export function iniciarSouzinha(ctx) {
   window.SouzinhaPortal = {
     candidates: (texto) => buscarLocal(texto, { max: 24 }).map((l) => ({ cod: l.codigo, name: l.nome, category: l.categoria || '', unit: '' })),
     product: (cod) => { const r = porCodigo(cod); return r ? { code: r.codigo, name: r.nome, unit: r.categoria || '', price: '', image: VAZIO } : null; },
-    navigate: (sec) => (String(sec).startsWith('rel') ? ctx.exigirLogin(() => import('./relatorio.js').then((m) => { const mes = Number(String(sec).split(':')[1]) || null; const agora = new Date(); m.abrirRelatorio(mes && mes > agora.getMonth() + 1 ? agora.getFullYear() - 1 : agora.getFullYear(), mes); })) : ctx.ir({ lista: '/minha-lista', ped: '/pedidos', cat: '/catalogo' }[sec] || '/catalogo')),
+    navigate: (sec) => (sec === 'carrinho' ? ctx.abrirCarrinho?.() : sec === 'cadastro' ? ctx.abrirCadastro?.() : String(sec).startsWith('rel') ? ctx.exigirLogin(() => import('./relatorio.js').then((m) => { const mes = Number(String(sec).split(':')[1]) || null; const agora = new Date(); m.abrirRelatorio(mes && mes > agora.getMonth() + 1 ? agora.getFullYear() - 1 : agora.getFullYear(), mes); })) : ctx.ir({ lista: '/minha-lista', ped: '/pedidos', cat: '/catalogo' }[sec] || '/catalogo')),
     search: (q) => ctx.buscar(q),
     view: (cod) => ctx.exigirLogin(async () => { try { const p = await produtoApi(cod); if (p) ctx.abrirDetalhe(p); else toast('Produto indisponível no seu catálogo.'); } catch (e) { toast(e.message); } }),
     addCart: (cod) => window.SouzinhaPortal.view(cod),

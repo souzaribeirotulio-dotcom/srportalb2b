@@ -170,7 +170,7 @@ async function chat(text){
   const nome=mes?['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'][mes-1]:null;
   const m=say(mes?`Claro! Aqui está o relatório de ${nome}, com o que você comprou pelo portal no mês, separado por departamento. Dá para imprimir ou salvar em PDF.`:'Claro! Montei o relatório com tudo o que você comprou pelo portal no ano, mês a mês e por departamento (limpeza, descartáveis, copa…). Dá para imprimir ou salvar em PDF.');
   const b=document.createElement('button');b.type='button';b.className='sz-chip';b.textContent=mes?`📊 Abrir relatório de ${nome}`:'📊 Abrir meu relatório';b.addEventListener('click',()=>navigate(mes?'rel:'+mes:'rel'));
-  m.appendChild(document.createElement('br'));m.appendChild(b);relRecente=true;scroll();return;
+  m.appendChild(document.createElement('br'));m.appendChild(b);relRecente=true;history.push({role:'user',content:message},{role:'assistant',content:m.firstChild?.textContent||''});scroll();return;
  }
  relRecente=false;
  const oldHistory=history.slice(-12);
@@ -200,6 +200,13 @@ async function chat(text){
   // A IA nem sempre marca contact_support: também reconhecemos quando a própria
   // resposta oferece o WhatsApp para garantir um botão de verdade, não só texto.
   if(data.contact_support || /\b(whats(?:app)?|wa\.me\/553425895323|2589[-\s]?5323)\b/i.test(data.reply) || humanRequested(data.reply))showWhatsApp();
+  if(data.action){
+   const mesN=Number(String(data.action).split(':')[1])||null;
+   const nomes=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+   const alvo={relatorio:['📊 Abrir meu relatório','rel'],pedidos:['🧾 Abrir Meus pedidos','ped'],lista:['⭐ Abrir Minha Lista','lista'],carrinho:['🛒 Abrir o carrinho','carrinho'],cadastro:['📝 Quero ser cliente','cadastro']}[data.action]||(mesN?[`📊 Abrir relatório de ${nomes[mesN-1]}`,'rel:'+mesN]:null);
+   if(alvo){const b=document.createElement('button');b.type='button';b.className='sz-chip';b.textContent=alvo[0];b.addEventListener('click',()=>navigate(alvo[1]));typing.appendChild(document.createElement('br'));typing.appendChild(b);}
+   relRecente=String(data.action).startsWith('relatorio');
+  }
   if(data.product_codes?.length)productCards(data.product_codes);
   else if(data.search_query)suggest(data.search_query);
  }catch(e){
