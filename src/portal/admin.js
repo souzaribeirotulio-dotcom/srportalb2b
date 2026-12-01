@@ -6,6 +6,8 @@
      token do G360: não existe conta separada do painel.
    Preço, custo e margem vêm da API; nada é calculado aqui.
    ===================================================================== */
+import Decimal from 'decimal.js';
+import { carregarKits, kitDe } from '../catalogo/kits.js';
 import { chamarMargens } from '../api/margens.js';
 import { montarMenuLateral } from './adminmenu.js';
 import { sempreBloqueada } from '../estado/condicoes.js';
@@ -1097,6 +1099,10 @@ async function montarLista(c, alvo = $('clLista'), embutido = false) {
       esquecerAtivosPublicos();
       const cods = await codigosAtivosPublicos(); ativos = cods ? new Set(cods) : null;
       for (let i = 0; i < ids.length; i += 50) precos = precos.concat(await consultarPrecosOperador(op.token, c.codigo, ids.slice(i, i + 50)));
+      // Kits do portal: o cliente paga a soma das peças; as peças aparecem embaixo do kit, cada uma com o seu congelado.
+      await carregarKits();
+      const pecas = [...new Set(ids.flatMap((id) => (kitDe(id)?.pecas || []).map((x) => x.produto_id)))].filter((id) => !ids.includes(id));
+      for (let i = 0; i < pecas.length; i += 50) precos = precos.concat(await consultarPrecosOperador(op.token, c.codigo, pecas.slice(i, i + 50)));
     } catch (e) { erroEm(box, e, itens); return; }
     // Propostas de preço do vendedor (aguardando aprovação ou recusadas): a mais recente de cada produto.
     propostas = new Map();
@@ -1106,7 +1112,8 @@ async function montarLista(c, alvo = $('clLista'), embutido = false) {
     const fora = ids.filter((id) => !noPortal(porId.get(id))).length;
     box.innerHTML = `<div class="hint" style="padding:0 16px 6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>${ids.length} produto${ids.length === 1 ? '' : 's'} na lista · <b style="color:var(--lima)">${ids.length - fora} aparecendo para o cliente</b>${fora ? ` · <b style="color:#ff8a8a">${fora} fora do portal (o cliente não vê)</b>` : ''}</span>
         <button class="btn sec" id="mlEsv" type="button" style="height:32px;margin-left:auto">🗑 Esvaziar lista</button></div>` + ordem.map((id) => {
-      const p = porId.get(id); const ativo = noPortal(p);
+      const p = porId.get(id); const ativo = noPortal(p); const kit = kitDe(id);
+      if (kit && p) return htmlKitNaLista(id, p, kit, ativo);
       return `<div class="crow" data-id="${id}" style="${ativo ? '' : 'opacity:.6'}"><div class="g360-mini" data-foto="${id}"><span>…</span></div>
         <div class="nm">${esc(p ? nomeExibicao(p) : `Produto ${id}`)}<small>Cód. ${esc(p?.codigo || id)}${p ? dispPainel(p) : ' · fora do catálogo deste cliente'}${ativo ? '' : ' · <b style="color:#ff8a8a">fora do portal (o cliente não vê)</b>'}</small></div>
         <div class="g">Preço do cliente<b>${p ? esc(dinheiro(p.preco)) : '—'}</b>${p?.preco_congelado ? `<small style="display:block;color:var(--lima)">❄ congelado ${esc(dinheiro(p.preco_congelado))}</small>` : ''}${htmlProposta(propostas.get(Number(id)))}</div>
@@ -1115,6 +1122,23 @@ async function montarLista(c, alvo = $('clLista'), embutido = false) {
         <button class="rm" data-rm title="Tirar da lista">×</button></div>
         <div class="mlcg" data-cgbox="${id}" hidden></div>`;
     }).join('');
+    function htmlKitNaLista(id, p, kit, ativo) {
+      const valor = (q) => (q ? (q.preco_congelado ?? q.preco) : null);
+      const partes = kit.pecas.map((x) => ({ x, q: porId.get(x.produto_id) }));
+      const falta = partes.some(({ q }) => valor(q) == null);
+      const soma = falta ? null : partes.reduce((t, { x, q }) => t.plus(new Decimal(String(valor(q))).times(Number(x.quantidade))), new Decimal(0)).toFixed(2);
+      return `<div class="crow" data-id="${id}" style="${ativo ? '' : 'opacity:.6'}"><div class="g360-mini" data-foto="${id}"><span>…</span></div>
+        <div class="nm">${esc(nomeExibicao(p))}<small>Cód. ${esc(p.codigo || id)} · <b style="color:#7fd3ff">kit do portal</b>: o cliente paga a soma das peças${ativo ? '' : ' · <b style="color:#ff8a8a">fora do portal (o cliente não vê)</b>'}</small></div>
+        <div class="g">Preço do cliente<b>${soma ? esc(dinheiro(soma)) : '—'}</b><small style="display:block" class="hint">kit não aceita congelado: congele as peças</small></div>
+        <div class="df2"></div><div></div>
+        <button class="rm" data-rm title="Tirar da lista">×</button></div>
+        <div class="mlcg" data-cgbox="${id}" hidden></div>` + partes.map(({ x, q }) => q ? `<div class="crow" data-id="${x.produto_id}" data-peca style="margin-left:28px;border-left:2px solid var(--line)"><div class="g360-mini" data-foto="${x.produto_id}"><span>…</span></div>
+        <div class="nm">${x.quantidade === '1' ? '' : `${esc(x.quantidade)} × `}${esc(nomeExibicao(q))}<small>Cód. ${esc(q.codigo || x.produto_id)} · peça do kit${dispPainel(q)}</small></div>
+        <div class="g">Preço do cliente<b>${esc(dinheiro(q.preco))}</b>${q.preco_congelado ? `<small style="display:block;color:var(--lima)">❄ congelado ${esc(dinheiro(q.preco_congelado))}</small>` : ''}${htmlProposta(propostas.get(Number(x.produto_id)))}</div>
+        <div class="df2">${margemHtml(q)}</div>
+        <button class="tool ab" data-cgl type="button" style="white-space:nowrap">❄ Congelar</button><div></div></div>
+        <div class="mlcg" data-cgbox="${x.produto_id}" hidden></div>` : `<div class="hint" style="margin:0 0 6px 44px">Peça ${esc(x.codigo)} fora do catálogo deste cliente: o kit fica indisponível para ele.</div>`).join('');
+    }
     carregarMiniaturas(box);
     box.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => {
       b.disabled = true;

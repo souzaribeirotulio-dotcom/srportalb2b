@@ -10,6 +10,7 @@
    outro navegador; vale a versão mais nova (carimbo da última mudança). */
 import { somarQuantidades } from '../ui/formato.js';
 import { clienteEmAnalise } from './analise.js';
+import { expandirItens } from '../catalogo/kits.js';
 
 export const MAX_LINHAS = 100;
 const linhas = new Map(); // "produto|unidade" → linha
@@ -129,7 +130,7 @@ export function remover(produtoId, unidade) {
 
 export function esvaziar() { if (linhas.size) { linhas.clear(); avisar(); } }
 
-/** Itens no formato do contrato (ItemEntrada): só produto_id, quantidade e unidade. */
+/** Itens no formato do contrato (ItemEntrada): só produto_id, quantidade e unidade. Kit do portal vai como as peças dele. */
 export function itensParaApi() {
-  return linhasCarrinho().map((l) => ({ produto_id: Number(l.produto_id), quantidade: l.quantidade, unidade: l.unidade ?? null }));
+  return expandirItens(linhasCarrinho().map((l) => ({ produto_id: Number(l.produto_id), quantidade: l.quantidade, unidade: l.unidade ?? null })));
 }

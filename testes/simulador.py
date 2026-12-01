@@ -1080,6 +1080,8 @@ class Sim:
             return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps([{'nome': c, 'ordem': i} for i, c in enumerate(self.categorias)]))
         if tabela == 'portal_produtos_exibicao':
             return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps(list(self.exibicao.values())))
+        if tabela == 'portal_kits':
+            return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps(getattr(self, 'kits', [])))
         if tabela == 'ocorrencias_g360':
             if m == 'POST':
                 if not valido: return route.fulfill(status=403, headers=cab, content_type='application/json', body='{"code":"42501"}')

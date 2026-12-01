@@ -6,6 +6,8 @@
    Endereço = VITE_G360_BASE_URL + /b2b/v1/lojas/ + VITE_G360_LOJA + /caminho
    ===================================================================== */
 
+import { carregarKits, pecasDosKits, ehKit, montarKit } from '../catalogo/kits.js';
+
 const BASE_URL = String(import.meta.env.VITE_G360_BASE_URL || '').trim();
 const LOJA = String(import.meta.env.VITE_G360_LOJA || '').trim();
 const TEMPO_LIMITE_MS = 30000;
@@ -243,7 +245,7 @@ export async function listarProdutos(token, filtros = {}) {
     limite: filtros.limite,
   };
   const r = await requisitar('GET', 'produtos', { token, consulta, semAtividade: filtros.segundoPlano === true });
-  return { dados: r.dados, paginacao: r.paginacao };
+  return { dados: await comKits(token, r.dados), paginacao: r.paginacao };
 }
 
 /** POST produtos/busca — buscarProdutos (listas longas de ids ou códigos). */
@@ -253,7 +255,29 @@ export async function buscarProdutos(token, filtros = {}) {
     if (filtros[k] !== undefined && filtros[k] !== null && filtros[k] !== '') corpo[k] = filtros[k];
   }
   const r = await requisitar('POST', 'produtos/busca', { token, corpo });
-  return { dados: r.dados, paginacao: r.paginacao };
+  return { dados: await comKits(token, r.dados), paginacao: r.paginacao };
+}
+
+/* Kits do portal (catalogo/kits.js): o kit vem com o preço e o estoque montados pelas peças, que são
+   consultadas aqui pelo filtro ids (guardadas por 1 minuto, por comprador). */
+const pecasGuardadas = new Map(); // "token|id" → { p, t }
+async function comKits(token, dados) {
+  if (!Array.isArray(dados) || !dados.length) return dados;
+  await carregarKits();
+  const ids = pecasDosKits(dados);
+  if (!ids.length) return dados;
+  const agora = Date.now(); const pecas = new Map(); const faltam = [];
+  for (const id of ids) { const g = pecasGuardadas.get(`${token}|${id}`); if (g && agora - g.t < 60_000) pecas.set(id, g.p); else faltam.push(id); }
+  for (let i = 0; i < faltam.length; i += 50) {
+    const bloco = faltam.slice(i, i + 50); let pagina = 1; let paginas = 1;
+    do {
+      const r = await requisitar('POST', 'produtos/busca', { token, corpo: { ids: bloco, pagina, limite: 50 } });
+      for (const p of r.dados || []) { pecas.set(Number(p.id), p); pecasGuardadas.set(`${token}|${p.id}`, { p, t: agora }); }
+      paginas = Math.max(1, Math.ceil((r.paginacao?.total || 0) / 50)); pagina += 1;
+    } while (pagina <= paginas);
+  }
+  if (pecasGuardadas.size > 2000) pecasGuardadas.clear();
+  return dados.map((p) => (ehKit(p.id) ? montarKit(p, pecas) : p));
 }
 
 /**
