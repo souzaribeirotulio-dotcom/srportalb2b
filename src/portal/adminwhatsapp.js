@@ -144,7 +144,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
         </div>
         <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px">
           <button class="tool" id="wmContar" type="button">Ver quantos recebem</button>
-          ${manual.total ? `<button class="btn ${manual.confirmando ? 'perigo' : 'pri'}" id="wmEnviar" type="button">${manual.confirmando ? `Toque de novo para enviar a ${Math.min(manual.total, 100)}` : `Enviar para ${Math.min(manual.total, 100)}${manual.total > 100 ? ` (de ${manual.total})` : ''}`}</button>` : ''}
+          <button class="btn ${manual.confirmando ? 'perigo' : 'pri'}" id="wmEnviar" type="button">${!manual.total ? 'Enviar para todos' : manual.confirmando ? `Toque de novo para enviar a ${Math.min(manual.total, 100)}` : `Enviar para ${Math.min(manual.total, 100)}${manual.total > 100 ? ` (de ${manual.total})` : ''}`}</button>
           <button class="tool" id="wmNova" type="button">Nova mensagem</button>
         </div>
         <div id="wmRes" class="okmsg${manual.msgErro ? ' bad' : ''}" aria-live="polite">${esc(manual.msg)}</div>
@@ -210,7 +210,13 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
       if (antes !== JSON.stringify([manual.canal, manual.publico, manual.cidade, manual.assunto, manual.texto, manual.modelo])) { manual.total = null; manual.confirmando = false; }
     };
     const dadosManual = () => ({ canal: manual.canal, publico: manual.publico, cidade: manual.cidade, assunto: manual.assunto, texto: manual.texto, modelo: manual.modelo, campanha: manual.id });
-    ['#wmCanal', '#wmPub', '#wmCid', '#wmAss', '#wmTxt', '#wmMod', '#wmPara'].forEach((sel) => alvo.querySelector(sel).addEventListener('change', () => { const canalAntes = manual.canal; lerManual(); if (sel === '#wmCanal' && canalAntes !== manual.canal) pintar(); }));
+    ['#wmCanal', '#wmPub', '#wmCid', '#wmAss', '#wmTxt', '#wmMod', '#wmPara'].forEach((sel) => alvo.querySelector(sel).addEventListener('change', () => {
+      const canalAntes = manual.canal; lerManual();
+      // Mudou canal, público ou cidade: a contagem anterior não vale (o Enviar volta a contar antes).
+      const mudouPublico = ['#wmCanal', '#wmPub', '#wmCid'].includes(sel) && manual.total;
+      if (mudouPublico) { manual.total = null; manual.confirmando = false; }
+      if ((sel === '#wmCanal' && canalAntes !== manual.canal) || mudouPublico) pintar();
+    }));
     // A cada tecla também: se a aba for desenhada de novo, o que foi digitado continua lá.
     ['#wmCid', '#wmAss', '#wmTxt', '#wmMod', '#wmPara'].forEach((sel) => alvo.querySelector(sel).addEventListener('input', lerManual));
     const avisar = (t, ruim = false) => { manual.msg = t; manual.msgErro = ruim; };
@@ -229,6 +235,16 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
     };
     alvo.querySelector('#wmEnviar')?.addEventListener('click', async (ev) => {
       lerManual();
+      // Sem contagem ainda: conta primeiro e pede o segundo toque (ninguém recebe sem confirmar o número).
+      if (!manual.total) {
+        const b0 = ev.currentTarget; b0.disabled = true; b0.textContent = 'Contando…';
+        try {
+          const r = (await chamar('manual_contar', dadosManual())).dados; manual.total = r.total || null;
+          manual.confirmando = !!r.total;
+          avisar(r.total ? `${r.total} pessoa${r.total === 1 ? '' : 's'} vai${r.total === 1 ? '' : 'o'} receber. Toque de novo para enviar.` : (r.ja_enviados ? 'Todos desse público já receberam esta mensagem.' : 'Ninguém para receber com esse público. Confira a cidade (como o cliente escreveu) ou escolha "Todos".'), !r.total);
+        } catch (e) { manual.total = null; avisar(e.message, true); }
+        pintar(); return;
+      }
       if (!manual.confirmando) { manual.confirmando = true; pintar(); return; }
       const b = ev.currentTarget; b.disabled = true; b.textContent = 'Enviando… não feche a página';
       try {
