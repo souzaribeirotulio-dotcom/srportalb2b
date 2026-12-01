@@ -9,7 +9,7 @@
  * 3. O cliente da lista cria a senha no "Quero ser cliente" (ou "Pedir acesso") e entra na hora
  *    (função cadastro-g360). Quem já entrou no portal aparece como "Entrou".
  */
-import { buscarProdutosOperador, incluirPrecoCongelado, alterarPrecoCongelado, encerrarPrecoCongelado, listarPrecosCongelados, interpretarErro, ErroApi } from '../api/g360.js';
+import { buscarProdutosOperador, consultarPrecosOperador, incluirPrecoCongelado, alterarPrecoCongelado, encerrarPrecoCongelado, listarPrecosCongelados, interpretarErro, ErroApi } from '../api/g360.js';
 import { comEspera } from './lotesfotos.js';
 import { dinheiro, numeroPainel } from '../ui/formato.js';
 import { $, esc, toast } from './comum.js';
@@ -79,6 +79,7 @@ export function desenharPreCadastro(o) {
           <span class="hint" style="margin:0">${l.length} cliente${l.length === 1 ? '' : 's'} · <b style="color:var(--lima)">${nEntrou} já entraram</b> · ${l.length - nEntrou} ainda não</span>
           <span style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
             ${grav && adm ? '<button class="tool ab" id="preMg" type="button">📉 Margem dos congelados</button>' : ''}
+            ${grav && adm ? '<button class="tool ab" id="preLimpa" type="button">🧹 Congelados iguais ou abaixo da tabela</button>' : ''}
             ${adm ? '<button class="tool ab" id="preImp" type="button">📥 Importar lote</button>' : ''}
             ${pend && adm ? `<button class="btn pri" id="preCong" type="button" style="height:36px">❄ Congelar no G360 (${pend.toLocaleString('pt-BR')} pendentes)</button>` : ''}</span></div>
         ${l.length ? `<div class="hint" style="margin:6px 0 0">Preços do lote: <b style="color:var(--lima)">${grav.toLocaleString('pt-BR')} congelados no G360</b> · ${pend.toLocaleString('pt-BR')} pendentes${fora ? ` · ${fora.toLocaleString('pt-BR')} ficaram de fora (veja em ❄ Preços do cliente)` : ''}</div>` : ''}
@@ -93,6 +94,7 @@ export function desenharPreCadastro(o) {
         <div id="preLinhas"></div>` : (adm ? '<div class="empty2" style="margin:0 16px 16px">Nenhum cliente na carteira ainda. Clique em "📥 Importar lote" e escolha os dois arquivos do lote.</div>' : '<div class="empty2" style="margin:0 16px 16px">Nenhum cliente da sua carteira está nesta lista.</div>')}`;
     $('preImp')?.addEventListener('click', abrirImportar);
     $('preMg')?.addEventListener('click', painelMargem);
+    $('preLimpa')?.addEventListener('click', painelLimpeza);
     $('preCong')?.addEventListener('click', abrirCongelar);
     if ($('preTrava')) $('preTrava').onchange = async (e) => {
       const v = e.target.checked; e.target.disabled = true;
@@ -411,6 +413,99 @@ export function desenharPreCadastro(o) {
     try { st.lista = (await o.pre('pre_listar')).dados || []; } catch { /* mantém a lista */ }
     const salvo = $('preBox').innerHTML; pintar(); $('preBox').innerHTML = salvo;
     $('preIr')?.remove(); $('prePausa')?.remove();
+  }
+
+  /* ---------- 4. Tirar os congelados do lote iguais ou abaixo da tabela (decisão da Souza Ribeiro em 01/12/2026) ----------
+     Só ficam congelados os preços acima da tabela. A tabela é conferida na hora, por cliente, com
+     POST operadores/produtos/precos (o campo preco é a tabela; preco_congelado vem à parte). Produto
+     sem preço ou com preço de promoção fica como está. Tira com DELETE precos-congelados/{preco}. */
+  const escala = (t) => { const m = String(t ?? '').match(/^(\d+)(?:\.(\d+))?$/); return m ? BigInt(m[1]) * 10000000n + BigInt(((m[2] || '') + '0000000').slice(0, 7)) : null; };
+  async function painelLimpeza() {
+    const box = $('preBox');
+    if (st.rodando) return;
+    if (box.dataset.tipo === 'limpa' && box.innerHTML) { box.innerHTML = ''; box.dataset.tipo = ''; return; }
+    box.dataset.tipo = 'limpa';
+    box.innerHTML = '<div class="empty2">Lendo os preços congelados do lote…</div>';
+    const hoje = new Date().toISOString().slice(0, 10);
+    let grav;
+    try { grav = ((await o.pre('pre_congelados_gravados')).dados || []).filter((g) => g.fim >= hoje && g.preco_id); } catch (e) { erro(box, e); return; }
+    const n = (x) => x.toLocaleString('pt-BR');
+    const porCliente = new Map();
+    for (const g of grav) { const c = Number(g.comprador_codigo); if (!porCliente.has(c)) porCliente.set(c, []); porCliente.get(c).push(g); }
+    box.innerHTML = `<div class="panel" style="margin:12px 0 0;padding:12px 14px"><b>🧹 Congelados iguais ou abaixo da tabela</b>
+      <div class="hint" style="margin:6px 0 8px">Ficam congelados só os preços do lote <b>acima</b> da tabela. Os iguais ou abaixo saem do G360 e o cliente passa a pagar a tabela, no portal e no G360. Primeiro o painel confere a tabela de hoje de cada cliente (${n(porCliente.size)} clientes, ${n(grav.length)} preços, uns ${Math.max(1, Math.ceil((grav.length / 50 + porCliente.size) * RITMO_MS / 60000))} minutos). Nada é tirado sem você confirmar.</div>
+      <div class="row" style="gap:8px"><button class="btn pri" id="lpConf" type="button">Conferir a tabela</button><button class="btn sec" id="lpPausa" type="button" hidden>Pausar</button><span class="hint" id="lpAnd" style="margin:0 0 0 8px" aria-live="polite"></span></div>
+      <div id="lpRes"></div></div>`;
+    const and = $('lpAnd'); const res = $('lpRes'); const pa = $('lpPausa');
+    $('lpConf').onclick = async (ev) => {
+      ev.currentTarget.disabled = true; st.rodando = true; st.pausar = false;
+      pa.hidden = false; pa.disabled = false; pa.textContent = 'Pausar'; pa.onclick = () => { st.pausar = true; pa.disabled = true; pa.textContent = 'Pausando…'; };
+      const tirar = []; let fica = 0; let semTabela = 0; let feitos = 0; let parou = '';
+      try {
+        for (const [c, lista] of porCliente) {
+          if (st.pausar) { parou = 'Conferência pausada. Clique em 🧹 de novo para recomeçar.'; break; }
+          for (let i = 0; i < lista.length; i += 50) {
+            const parte = lista.slice(i, i + 50); const inicio = Date.now();
+            let dados;
+            try { dados = await comEspera(() => consultarPrecosOperador(o.token(), c, parte.map((g) => Number(g.produto_id)))); }
+            catch (e) {
+              if (e instanceof ErroApi && e.status === 401) { o.aoSessaoEncerrada?.(e); return; }
+              if (e instanceof ErroApi && e.status === 404) { semTabela += parte.length; continue; } // cliente fora do recorte ou inativo: fica como está
+              throw e;
+            }
+            const prods = new Map((dados || []).map((p) => [Number(p.id), p]));
+            for (const g of parte) {
+              const p = prods.get(Number(g.produto_id));
+              const t = p && p.origem_preco !== 'promocao' ? escala(p.preco) : null; const v = escala(g.valor);
+              if (t === null || v === null) semTabela++;
+              else if (v <= t) tirar.push({ g, tabela: p.preco, nome: p.nome, codigo: p.codigo });
+              else fica++;
+            }
+            feitos += parte.length;
+            and.textContent = `Conferidos ${n(feitos)} de ${n(grav.length)} · ${n(tirar.length)} iguais ou abaixo`;
+            const falta = RITMO_MS - (Date.now() - inicio); if (falta > 0) await sleep(falta);
+          }
+        }
+      } catch (e) { const info = e instanceof ErroApi ? interpretarErro(e) : { mensagem: e.message }; parou = `${info.mensagem}${info.suporte ? ` (Código para o suporte: ${info.suporte})` : ''}`; }
+      finally { st.rodando = false; pa.hidden = true; }
+      if (parou) { res.innerHTML = `<div class="rv-aviso">${esc(parou)}</div>`; return; }
+      const cli = new Map((st.lista || []).map((x) => [Number(x.comprador_codigo), x]));
+      const abaixo = tirar.filter((x) => escala(x.g.valor) < escala(x.tabela)).length;
+      res.innerHTML = `<ul class="hint" style="margin:10px 0 8px 18px;padding:0">
+          <li><b style="color:#ffc400">${n(tirar.length)} saem</b>: ${n(tirar.length - abaixo)} iguais à tabela e ${n(abaixo)} abaixo (esses clientes passam a pagar a tabela)</li>
+          <li><b style="color:var(--lima)">${n(fica)} ficam</b> congelados, acima da tabela</li>
+          ${semTabela ? `<li>${n(semTabela)} ficam como estão: produto sem preço, em promoção ou cliente fora do seu acesso</li>` : ''}</ul>
+        ${tirar.length ? `<div style="max-height:320px;overflow:auto;margin-bottom:8px" data-rolar><table class="ivtab"><thead><tr><th>Cliente</th><th>Produto</th><th>Congelado</th><th>Tabela hoje</th></tr></thead><tbody>${tirar.slice(0, 500).map((x) => `<tr><td><small>${esc(cli.get(Number(x.g.comprador_codigo))?.nome || x.g.comprador_codigo)}</small></td><td><small>${esc(x.nome || x.g.sku)} · cód. ${esc(x.codigo || x.g.sku)}</small></td><td>${esc(dinheiro(x.g.valor))}</td><td>${esc(dinheiro(x.tabela))}</td></tr>`).join('')}</tbody></table></div>${tirar.length > 500 ? `<div class="hint">Mostrando 500 de ${n(tirar.length)}.</div>` : ''}
+        <div class="row" style="gap:8px"><button class="btn pri" id="lpIr" type="button">Tirar ${n(tirar.length)} do G360</button><button class="btn sec" id="lpPausa2" type="button" hidden>Pausar</button><span class="hint" id="lpAnd2" style="margin:0 0 0 8px" aria-live="polite"></span></div><div id="lpFim"></div>` : ''}`;
+      $('lpIr')?.addEventListener('click', async (e2) => {
+        const b = e2.currentTarget;
+        if (b.dataset.conf !== '1') { b.dataset.conf = '1'; b.textContent = `Confirmar: tirar ${n(tirar.length)} preços congelados (não tem volta automática)`; return; }
+        b.disabled = true; st.rodando = true; st.pausar = false;
+        const p2 = $('lpPausa2'); p2.hidden = false; p2.onclick = () => { st.pausar = true; p2.disabled = true; p2.textContent = 'Pausando…'; };
+        let ok = 0; let falhas = 0; let parou2 = '';
+        try {
+          for (const [i, x] of tirar.entries()) {
+            if (st.pausar) { parou2 = 'Pausado. Clique em 🧹 de novo: o que já saiu não volta para a lista.'; break; }
+            $('lpAnd2').textContent = `${n(i + 1)} de ${n(tirar.length)} · ${n(ok)} tirados${falhas ? ` · ${n(falhas)} com erro` : ''}`;
+            const inicio = Date.now();
+            try { await comEspera(() => encerrarPrecoCongelado(o.token(), Number(x.g.comprador_codigo), Number(x.g.preco_id))); }
+            catch (e) {
+              if (e instanceof ErroApi && e.status === 401) { o.aoSessaoEncerrada?.(e); return; }
+              if (!(e instanceof ErroApi && e.status === 404)) { // 404: já não estava no G360
+                if (e instanceof ErroApi && (e.status === 403 || e.status === 423 || e.tipo === 'rede' || e.tipo === 'tempo')) { const info = interpretarErro(e); parou2 = `${info.mensagem}${info.suporte ? ` (Código para o suporte: ${info.suporte})` : ''}`; break; }
+                falhas++; continue;
+              }
+            }
+            await o.pre('pre_congelado_atualizar', { comprador: Number(x.g.comprador_codigo), produto_id: Number(x.g.produto_id), encerrado: true });
+            ok++;
+            const falta = RITMO_MS - (Date.now() - inicio); if (falta > 0) await sleep(falta);
+          }
+        } catch (e) { parou2 = `O andamento parou: ${e.message}. Clique em 🧹 de novo para continuar.`; }
+        finally { st.rodando = false; p2.hidden = true; }
+        $('lpFim').innerHTML = `<div class="${parou2 || falhas ? 'rv-aviso' : 'okmsg'}">${n(ok)} preço${ok === 1 ? '' : 's'} congelado${ok === 1 ? '' : 's'} tirado${ok === 1 ? '' : 's'} do G360${falhas ? ` · <b>${n(falhas)} com erro</b> (ficaram congelados)` : ''}.${parou2 ? `<br><b>${esc(parou2)}</b>` : ''}</div>`;
+        toast(`${n(ok)} congelados tirados ✓`);
+      });
+    };
   }
 
   /* ---------- 3. Margem dos congelados ----------

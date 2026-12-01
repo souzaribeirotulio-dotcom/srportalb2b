@@ -195,3 +195,10 @@ Pedidos e perguntas:
 
 - **Vendedor do cliente:** a ficha do operador (`GET operadores/clientes/{cliente}`) não traz o vendedor do cadastro e o `PUT operadores/clientes/{cliente}` não aceita trocá-lo. O portal guarda uma cópia própria (`portal_cliente_vendedor`), começou com a carteira do G360 e o vendedor se marca nos clientes sem vendedor. Pedido: o campo `vendedor` (id e nome) na ficha e, se possível, aceito no `PUT`.
 - **Limite de crédito e títulos em aberto:** a revisão já devolve `credito.situacao`, mas o contrato não informa o limite do cliente nem o total em aberto/vencido. Decisão da Souza Ribeiro: compra a prazo no portal só dentro de um limite do portal (padrão R$ 2.500, ajustado por cliente no painel) e sem título vencido. O em aberto é copiado do Contas a Receber do G360 de hora em hora, fora da API do portal. Pedido: uma rota do comprador (ou do operador) com limite, em aberto e vencido do cliente, para o portal deixar de depender da cópia.
+
+## Preço congelado só para o portal (01/12/2026)
+
+- **Situação:** o preço congelado gravado por `POST operadores/clientes/{cliente}/precos-congelados` vale para toda venda do G360, não só para o portal. O lote do pré-cadastro congelou o preço da última venda de 715 clientes até 27/01/2027, e os vendedores ficaram sem poder subir preço desses clientes no G360.
+- **Decisão da Souza Ribeiro (01/12):** ficam congelados só os preços acima da tabela; o painel tira do G360 os do lote iguais ou abaixo da tabela, conferindo a tabela na hora (`POST operadores/produtos/precos`) e tirando com `DELETE .../precos-congelados/{preco}`.
+- **Pedido:** uma opção de preço congelado que valha só para os pedidos dos sistemas externos (portal B2B), sem afetar a venda pelo G360. Por exemplo, um campo de canal no preço congelado.
+- **Pergunta:** o acesso 500110 dado a um vendedor também libera mexer no preço congelado dentro do próprio G360?
