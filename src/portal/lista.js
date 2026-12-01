@@ -161,12 +161,23 @@ function htmlLinha(x) {
     <div class="sub2">${sub}</div></div>`;
 }
 
+/** Troca a linha sem recarregar a foto: a foto que já está na tela passa para a linha nova (antes ela
+ *  sumia e voltava a cada + ou −, e a imagem parecia travar). */
+function trocarLinha(row, html) {
+  const t = document.createElement('template'); t.innerHTML = html.trim();
+  const nova = t.content.firstElementChild;
+  const fotoVelha = row.querySelector('.foto'); const fotoNova = nova.querySelector('.foto');
+  if (fotoVelha && fotoNova && fotoVelha.dataset.produto === fotoNova.dataset.produto && fotoVelha.dataset.item === fotoNova.dataset.item) fotoNova.replaceWith(fotoVelha);
+  row.replaceWith(nova);
+  return nova;
+}
+
 function definir(row, valor, redesenhar = true) {
   const id = Number(row.dataset.id);
   const x = linhas.find((l) => l.id === id); if (!x?.p) return;
   const est = { q: String(valor || '').trim(), un: LU.get(id) || '' };
   if (!est.q || est.q === '0') LQ.delete(id); else LQ.set(id, est.q);
-  if (redesenhar) row.outerHTML = htmlLinha(x);
+  if (redesenhar) trocarLinha(row, htmlLinha(x));
   else {
     const op = unidadeEscolhida(x.p, est.un); const q = normalizarQuantidade(est.q);
     row.querySelector('.sub2').textContent = q && op.preco ? dinheiro(estimar([{ precoTexto: op.preco, quantidade: q }]).total) : '—';
@@ -187,7 +198,7 @@ async function cliqueLinha(e, ctx) {
   if (!r.dataset.id) return;
   const id = Number(r.dataset.id);
   const un = e.target.closest('.unsel [data-un]');
-  if (un) { LU.set(id, un.dataset.un); r.outerHTML = htmlLinha(linhas.find((l) => l.id === id)); ligarFotos($('lPanel')); atualizarTotais(); filtrarLista(); return; }
+  if (un) { LU.set(id, un.dataset.un); trocarLinha(r, htmlLinha(linhas.find((l) => l.id === id))); ligarFotos($('lPanel')); atualizarTotais(); filtrarLista(); return; }
   const d = e.target.closest('[data-d]');
   if (d) {
     const atual = r.querySelector('.qty input').value;

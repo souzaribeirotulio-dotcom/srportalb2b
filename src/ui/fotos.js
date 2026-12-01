@@ -78,7 +78,8 @@ function proxima() {
 /** Liga as fotos dos elementos [data-produto][data-item] dentro de `raiz`. */
 export function ligarFotos(raiz) {
   ligarTrocaFotos(raiz);
-  const els = [...raiz.querySelectorAll('.foto[data-produto][data-item]')];
+  // Foto que já está na tela (linha redesenhada que manteve a imagem) não é montada de novo.
+  const els = [...raiz.querySelectorAll('.foto[data-produto][data-item]:not(.com-foto)')];
   if (!els.length) return;
   const carregar = (el) => {
     const chave = `${el.dataset.produto}/${el.dataset.item}`;
@@ -124,7 +125,10 @@ function blobDaFoto(id, item) {
 export function ligarTrocaFotos(raiz) {
   if (!window.matchMedia?.('(hover: hover)').matches) return;
   raiz.querySelectorAll('.foto[data-fotos]').forEach((el) => {
-    const card = el.closest('.card, .ccard') || el;
+    // Só nos cards do catálogo (a foto extra fica por cima da capa). Nas linhas miúdas (Minha Lista,
+    // carrinho) a foto extra aparecia ao lado da capa, como se a imagem tivesse travado.
+    const card = el.closest('.card, .ccard');
+    if (!card) return;
     if (card.dataset.troca) return;
     card.dataset.troca = '1';
     const itens = el.dataset.fotos.split(',').map(Number);
