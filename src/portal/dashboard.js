@@ -59,7 +59,7 @@ export async function desenharDashboard(alvo, opcoes, forcar = false) {
 }
 
 function cabecalho(carregando = false) {
-  return `<div class="db-topo"><div><h2>Vendas pelo portal</h2><p>Pedidos feitos pelos clientes no portal${carregando ? ' · atualizando…' : ''}</p></div>
+  return `<div class="db-topo"><div><h2>Vendas pelo portal</h2><p>Pedidos do portal com nota fiscal emitida${carregando ? ' · atualizando…' : ''}</p></div>
     <div class="db-per" role="group" aria-label="Período">${PERIODOS.map(([d, t]) => `<button type="button" data-db-dias="${d}" class="${d === periodo ? 'on' : ''}" aria-pressed="${d === periodo}">${t}</button>`).join('')}
     <button type="button" class="db-atu" data-db-atu title="Atualizar" aria-label="Atualizar">↻</button></div></div>`;
 }
@@ -82,12 +82,15 @@ function pintar(alvo, d, opcoes, carregando = false) {
   const nota = d.recorte ? `<p class="db-nota" style="margin:0 0 10px">${d.recorte.vendedores?.length
     ? `Só os clientes de ${esc(d.recorte.vendedores.join(', '))}.`
     : 'Seu usuário não está ligado a nenhum vendedor no G360: aparecem só os clientes que você cadastrou.'}</p>` : '';
+  const an = d.aguardando_nota;
+  const notaFat = '<p class="db-nota" style="margin:0 0 10px">Só entram nos números os pedidos com nota fiscal emitida.'
+    + (an?.pedidos ? ` ${an.pedidos} pedido${an.pedidos === 1 ? '' : 's'} do período (${brl(an.valor)}) ainda aguarda${an.pedidos === 1 ? '' : 'm'} a nota e entra${an.pedidos === 1 ? '' : 'm'} quando ${an.pedidos === 1 ? 'for faturado' : 'forem faturados'}.` : '') + '</p>';
   const notaCanc = d.cancelados === null
-    ? '<p class="db-nota" style="margin:0 0 10px;color:#ffb5ac">Não foi possível conferir os pedidos cancelados agora: os números podem incluir algum cancelado. Atualize em instantes (↻).</p>'
+    ? '<p class="db-nota" style="margin:0 0 10px;color:#ffb5ac">Não foi possível conferir as notas e os cancelamentos agora: os números podem incluir pedido sem nota ou cancelado. Atualize em instantes (↻).</p>'
     : d.cancelados?.pedidos ? `<p class="db-nota" style="margin:0 0 10px">${d.cancelados.pedidos} pedido${d.cancelados.pedidos === 1 ? '' : 's'} cancelado${d.cancelados.pedidos === 1 ? '' : 's'} no período (${brl(d.cancelados.valor)}) não entra${d.cancelados.pedidos === 1 ? '' : 'm'} nos números.</p>` : '';
-  alvo.innerHTML = `${cabecalho(carregando)}${nota}${notaCanc}
+  alvo.innerHTML = `${cabecalho(carregando)}${nota}${d.cancelados === null ? "" : notaFat}${notaCanc}
     <div class="db-kpis">
-      ${kpi('Vendas', brl(d.valor), variacao(d.valor, d.anterior.valor), true)}
+      ${kpi('Faturado', brl(d.valor), variacao(d.valor, d.anterior.valor), true)}
       ${kpi('Pedidos', d.pedidos.toLocaleString('pt-BR'), variacao(d.pedidos, d.anterior.pedidos))}
       ${kpi('Ticket médio', d.pedidos ? brl(d.ticket) : '—')}
       ${kpi('Margem bruta', mg ? `${pct(mg.percentual)} <small>· ${brl(mg.valor)}</small>` : '—', margemExtra)}

@@ -7,7 +7,8 @@
      abre com o token dele (GET operadores/clientes/{cliente}).
    - Vendas: pedidos feitos pelo portal (portal_eventos, tipo 'pedido'), período atual e o anterior
      (para a comparação), por dia, por produto e por cliente. Pedido cancelado (situação "cancelado" no G360
-     ou "Cancelado" no SR Expedição, conferido pela função portal-pedidos do SR Central) não entra.
+     ou "Cancelado" no SR Expedição, conferido pela função portal-pedidos do SR Central) não entra, e só entra
+     pedido com nota fiscal válida (faturado no G360 ou NF ligada no SR Expedição); os outros aparecem à parte.
    - Margem bruta: (venda − custo) ÷ venda, com o CUSTO ATUAL do G360 (operadores/produtos/busca com o
      token do próprio gestor; só vem com o acesso 01110). Itens vendidos em caixa/pacote (unidade
      alternativa) entram nas vendas mas ficam fora da margem, porque a API não informa a conversão.
@@ -86,17 +87,26 @@ Deno.serve(async (req) => {
       todos = todos.filter((e) => meus.has(Number(e.comprador_codigo)));
       acessosMeus = acessosMeus.filter((a) => meus.has(Number(a.comprador_codigo)));
     }
-    // Tira os cancelados. Se o SR Central não responder, mostra tudo e avisa na tela.
-    let canceladosOk = true; const cancelAtual = { pedidos: 0, valor: 0 };
+    // Faturamento do vendedor: só pedido com nota fiscal válida (decisão da Souza Ribeiro em 30/11/2026).
+    // O SR Central diz quais estão cancelados e quais já têm nota; o resto fica à parte como "aguardando nota".
+    // Se o SR Central não responder, mostra tudo e avisa na tela.
+    let canceladosOk = true; const cancelAtual = { pedidos: 0, valor: 0 }; const semNota = { pedidos: 0, valor: 0 };
     const idsPed = [...new Set(todos.map((e) => Number(e.pedido_id)).filter((n) => Number.isSafeInteger(n) && n > 0))];
     if (idsPed.length) {
       try {
         const rc = await fetch(SR_PEDIDOS, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "cancelados", token, pedido_ids: idsPed }), signal: AbortSignal.timeout(8000) });
         if (!rc.ok) throw new Error(`sr ${rc.status}`);
-        const canc = new Set(((await rc.json())?.cancelados ?? []).map(Number));
-        for (const e of todos) if (canc.has(Number(e.pedido_id)) && new Date(e.criado_em) >= inicio) { cancelAtual.pedidos++; cancelAtual.valor += num(e.valor); }
-        todos = todos.filter((e) => !canc.has(Number(e.pedido_id)));
-      } catch (e) { canceladosOk = false; console.warn("dashboard-g360: cancelados", (e as Error)?.message ?? ""); }
+        const jc = await rc.json();
+        if (!Array.isArray(jc?.faturados)) throw new Error("sr sem faturados");
+        const canc = new Set((jc?.cancelados ?? []).map(Number));
+        const fat = new Set((jc.faturados as unknown[]).map(Number));
+        for (const e of todos) {
+          if (new Date(e.criado_em) < inicio) continue;
+          if (canc.has(Number(e.pedido_id))) { cancelAtual.pedidos++; cancelAtual.valor += num(e.valor); }
+          else if (!fat.has(Number(e.pedido_id))) { semNota.pedidos++; semNota.valor += num(e.valor); }
+        }
+        todos = todos.filter((e) => fat.has(Number(e.pedido_id)));
+      } catch (e) { canceladosOk = false; console.warn("dashboard-g360: faturamento", (e as Error)?.message ?? ""); }
     }
     const atual = todos.filter((e) => new Date(e.criado_em) >= inicio);
     const anterior = todos.filter((e) => new Date(e.criado_em) < inicio);
@@ -203,6 +213,7 @@ Deno.serve(async (req) => {
       clientes_entraram: acessosMeus.filter((a) => a.ultimo_em >= inicio.toISOString()).length,
       anterior: { valor: r2(valorAnt), pedidos: anterior.length, clientes: clientesAnt },
       cancelados: canceladosOk ? { pedidos: cancelAtual.pedidos, valor: r2(cancelAtual.valor) } : null,
+      aguardando_nota: canceladosOk ? { pedidos: semNota.pedidos, valor: r2(semNota.valor) } : null,
       margem: custoVisivel && vendaComCusto > 0 ? { percentual: r2((1 - custoTot / vendaComCusto) * 100), valor: r2(vendaComCusto - custoTot), cobertura: valor > 0 ? r2((vendaComCusto / valor) * 100) : 0 } : null,
       custo_visivel: custoVisivel,
       por_dia: serie,
