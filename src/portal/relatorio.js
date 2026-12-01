@@ -34,8 +34,9 @@ function caixa() {
 export function fecharRelatorio() { execucao++; $('mRel')?.classList.remove('open'); document.body.classList.remove('rel-imprimir'); }
 
 /** Pedidos do ano (não cancelados), do mais novo para o mais antigo. */
-async function pedidosDoAno(ano, aoAndar) {
-  const inicio = `${ano}-01-01`; const fim = `${ano}-12-31`;
+async function pedidosDoAno(ano, aoAndar, mes = null) {
+  const mm = mes ? String(mes).padStart(2, '0') : null;
+  const inicio = mm ? `${ano}-${mm}-01` : `${ano}-01-01`; const fim = mm ? `${ano}-${mm}-31` : `${ano}-12-31`;
   const lista = []; let pagina = 1; let paginas = 1;
   do {
     const { dados, paginacao } = await listarPedidos(sessao.token, pagina, 50);
@@ -93,7 +94,7 @@ function montar(pedidos) {
 
 const pct = (parte, todo) => (todo.isZero() ? 0 : parte.div(todo).times(100).toDecimalPlaces(1).toNumber());
 
-function html(ano, r, anos) {
+function html(ano, r, anos, mes = null) {
   const nome = sessao.comprador?.fantasia || sessao.comprador?.nome || '';
   const maxMes = r.porMes.reduce((m, v) => Decimal.max(m, v), new Decimal(0));
   const ticket = r.pedidos ? r.total.div(r.pedidos) : new Decimal(0);
@@ -105,16 +106,17 @@ function html(ano, r, anos) {
       <tbody>${itens.map((p) => `<tr><td>${esc(p.nome)}<small>Cód. ${esc(p.codigo || '')}</small></td><td class="n">${esc(quantidade(p.qtd.toFixed()))}${p.unidade ? ` ${esc(p.unidade)}` : ''}</td><td class="n">${p.pedidos.size}<span class="m-only"> ${p.pedidos.size === 1 ? 'pedido' : 'pedidos'}</span></td><td class="n"><span class="m-only">última </span>${esc(dataBr(p.ultima))}</td><td class="n"><b>${esc(dinheiro(p.total.toFixed(2)))}</b></td></tr>`).join('')}</tbody></table></section>`;
   }).join('');
   return `<div class="rel">
-    <div class="rel-topo"><div><div class="rel-marca">Souza Ribeiro · Portal B2B</div><h3 id="relT">Relatório de compras ${ano}</h3><div class="rel-sub">${esc(nome)}</div></div>
-      <div class="rel-acoes nao-imprimir">${anos.length > 1 ? `<label for="relAno" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Ano</label><select id="relAno">${anos.map((a) => `<option ${a === ano ? 'selected' : ''}>${a}</option>`).join('')}</select>` : ''}
+    <div class="rel-topo"><div><div class="rel-marca">Souza Ribeiro · Portal B2B</div><h3 id="relT">Relatório de compras · ${mes ? `${MESES_NOME[mes - 1]} de ${ano}` : ano}</h3><div class="rel-sub">${esc(nome)}</div></div>
+      <div class="rel-acoes nao-imprimir"><label for="relAno" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Ano</label><select id="relAno">${anos.map((a) => `<option ${a === ano ? 'selected' : ''}>${a}</option>`).join('')}</select>
+        <label for="relMes" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Período</label><select id="relMes"><option value="">Ano inteiro</option>${MESES_NOME.map((n, i) => (ano < new Date().getFullYear() || i <= new Date().getMonth() ? `<option value="${i + 1}" ${mes === i + 1 ? 'selected' : ''}>${n}</option>` : '')).join('')}</select>
         <button type="button" class="btn sec" id="relPrint">🖨 Imprimir / PDF</button><button type="button" class="fxx" id="relX" title="Fechar" aria-label="Fechar">×</button></div></div>
     ${r.pedidos ? `<div class="rel-kpis">
       <div><span>Total comprado</span><b>${esc(dinheiro(r.total.toFixed(2)))}</b></div>
       <div><span>Pedidos</span><b>${r.pedidos}</b></div>
       <div><span>Valor médio por pedido</span><b>${esc(dinheiro(ticket.toFixed(2)))}</b></div>
       <div><span>Produtos diferentes</span><b>${r.prods.length}</b></div></div>
-    <section class="rel-meses" aria-label="Compras por mês">${r.porMes.map((v, i) => `<div class="rel-mes" title="${MESES[i]}: ${esc(dinheiro(v.toFixed(2)))}">${v.isZero() ? '' : `<em>${esc(dinheiro(v.toFixed(0)).replace(',00', ''))}</em>`}<i style="height:${maxMes.isZero() ? 0 : Math.max(v.isZero() ? 0 : 3, pct(v, maxMes))}%"></i><span>${MESES[i]}</span></div>`).join('')}</section>
-    <section class="rel-mm"><h4>Mês a mês</h4>${r.meses.map((m, i) => ({ m, i })).filter(({ m }) => m.pedidos).reverse().map(({ m, i }) => {
+    ${mes ? '' : `<section class="rel-meses" aria-label="Compras por mês">${r.porMes.map((v, i) => `<div class="rel-mes" title="${MESES[i]}: ${esc(dinheiro(v.toFixed(2)))}">${v.isZero() ? '' : `<em>${esc(dinheiro(v.toFixed(0)).replace(',00', ''))}</em>`}<i style="height:${maxMes.isZero() ? 0 : Math.max(v.isZero() ? 0 : 3, pct(v, maxMes))}%"></i><span>${MESES[i]}</span></div>`).join('')}</section>`}
+    <section class="rel-mm"><h4>${mes ? 'Produtos do mês' : 'Mês a mês'}</h4>${r.meses.map((m, i) => ({ m, i })).filter(({ m }) => m.pedidos).reverse().map(({ m, i }) => {
       const itens = [...m.prods.values()].sort((a, b) => a.categoria.localeCompare(b.categoria, 'pt') || b.total.cmp(a.total));
       return `<div class="rel-mm-mes"><div class="rel-cat-h"><h5>${MESES_NOME[i]}</h5><span><b>${esc(dinheiro(r.porMes[i].toFixed(2)))}</b> <small>· ${m.pedidos} ${m.pedidos === 1 ? 'pedido' : 'pedidos'}${m.frete.isZero() ? '' : ` · frete ${esc(dinheiro(m.frete.toFixed(2)))}`}</small></span></div>
         <div class="rel-mm-cats">${[...m.cats.entries()].sort((a, b) => b[1].cmp(a[1])).map(([c, v]) => `<span>${esc(c)} <b>${esc(dinheiro(v.toFixed(2)))}</b></span>`).join('')}</div>
@@ -123,33 +125,34 @@ function html(ano, r, anos) {
     }).join('')}</section>
     <section class="rel-resumo"><h4>Por departamento</h4>${r.cats.map((c) => `<div class="rel-linha"><span>${esc(c.nome)}</span><div class="rel-barra"><i style="width:${pct(c.total, r.produtos)}%"></i></div><b>${esc(dinheiro(c.total.toFixed(2)))}</b></div>`).join('')}
       ${r.frete.isZero() ? '' : `<div class="rel-linha"><span>Frete</span><div></div><b>${esc(dinheiro(r.frete.toFixed(2)))}</b></div>`}</section>
-    ${blocos}` : `<div class="empty2">Você não fez pedidos pelo portal em ${ano}.</div>`}
-    <p class="rel-nota">Pedidos feitos pelo portal em ${ano}, sem os cancelados. Compras feitas com o vendedor ainda não entram neste relatório. Gerado em ${esc(new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))}.</p>
+    ${blocos}` : `<div class="empty2">Você não fez pedidos pelo portal em ${mes ? `${MESES_NOME[mes - 1].toLowerCase()} de ${ano}` : ano}.</div>`}
+    <p class="rel-nota">Pedidos feitos pelo portal em ${mes ? `${MESES_NOME[mes - 1].toLowerCase()} de ${ano}` : ano}, sem os cancelados. Compras feitas com o vendedor ainda não entram neste relatório. Gerado em ${esc(new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))}.</p>
   </div>`;
 }
 
 /** Abre o relatório (precisa de sessão do comprador). */
-export async function abrirRelatorio(ano = new Date().getFullYear()) {
+export async function abrirRelatorio(ano = new Date().getFullYear(), mes = null) {
   const m = caixa(); const corpo = $('relCorpo'); const minha = ++execucao;
   m.classList.add('open');
   const andamento = (t) => { if (minha === execucao) corpo.innerHTML = `<div class="empty2" aria-live="polite">📊 ${esc(t)}</div><div class="act"><button type="button" class="btn sec" id="relX">Fechar</button></div>`; $('relX') && ($('relX').onclick = fecharRelatorio); };
   andamento('Preparando o seu relatório…');
   try {
     await carregarExibicao();
-    const lista = await pedidosDoAno(ano, andamento);
+    const lista = await pedidosDoAno(ano, andamento, mes);
     const pedidos = await detalhar(lista, andamento, minha);
     if (minha !== execucao) return;
     const atual = new Date().getFullYear();
     const anos = [atual, atual - 1];
-    corpo.innerHTML = html(ano, montar(pedidos), anos);
+    corpo.innerHTML = html(ano, montar(pedidos), anos, mes);
     $('relX').onclick = fecharRelatorio;
     $('relPrint').onclick = () => { document.body.classList.add('rel-imprimir'); window.print(); setTimeout(() => document.body.classList.remove('rel-imprimir'), 500); };
-    $('relAno')?.addEventListener('change', (e) => abrirRelatorio(Number(e.target.value)));
+    $('relAno')?.addEventListener('change', (e) => abrirRelatorio(Number(e.target.value), null));
+    $('relMes')?.addEventListener('change', (e) => abrirRelatorio(ano, e.target.value ? Number(e.target.value) : null));
     $('relX').focus();
   } catch (e) {
     if (minha !== execucao) return;
     corpo.innerHTML = '<div style="padding:16px" id="relErr"></div><div class="act"><button type="button" class="btn sec" id="relX">Fechar</button></div>';
     $('relX').onclick = fecharRelatorio;
-    mostrarMensagemErro($('relErr'), e, { aoTentarDeNovo: () => abrirRelatorio(ano) });
+    mostrarMensagemErro($('relErr'), e, { aoTentarDeNovo: () => abrirRelatorio(ano, mes) });
   }
 }

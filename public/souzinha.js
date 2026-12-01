@@ -21,6 +21,7 @@ const form=root.querySelector('.sz-form'),input=root.querySelector('.sz-input'),
 const history=[];
 let opened=false,busy=false,formerFocus=null;
 
+let relRecente=false;
 function say(text,me){
  const el=document.createElement('div');
  el.className='sz-msg'+(me?' sz-me':'');
@@ -160,11 +161,18 @@ async function chat(text){
  input.value='';
  if(humanRequested(message)){helpHuman();return;}
  // Relatório de compras: os números saem dos pedidos, pela API, nunca da IA.
- if(/relat[oó]rio|o que (eu )?(j[aá] )?comprei|quanto (eu )?(j[aá] )?gastei|minhas compras do ano|hist[oó]rico de compras/i.test(message)){
-  const m=say('Claro! Montei o relatório com tudo o que você comprou pelo portal no ano, separado por departamento (limpeza, descartáveis, copa…). Dá para imprimir ou salvar em PDF.');
-  const b=document.createElement('button');b.type='button';b.className='sz-chip';b.textContent='📊 Abrir meu relatório';b.addEventListener('click',()=>navigate('rel'));
-  m.appendChild(document.createElement('br'));m.appendChild(b);scroll();return;
+ const nomesMes=['janeiro','fevereiro','mar[cç]o','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+ const pedeRel=/relat[oó]rio|o que (eu )?(j[aá] )?comprei|quanto (eu )?(j[aá] )?gastei|minhas compras|hist[oó]rico de compras/i.test(message);
+ const falaMes=/\bm[eê]s\b/i.test(message)||nomesMes.some(n=>new RegExp('\\b'+n+'\\b','i').test(message));
+ if(pedeRel||(relRecente&&falaMes)){
+  let mes=null; nomesMes.forEach((n,i)=>{if(new RegExp('\\b'+n+'\\b','i').test(message))mes=i+1;});
+  if(!mes&&/\b(deste|desse|este|esse|do|s[oó] do|m[eê]s atual)\s*m[eê]s\b|\bm[eê]s\b/i.test(message))mes=new Date().getMonth()+1;
+  const nome=mes?['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'][mes-1]:null;
+  const m=say(mes?`Claro! Aqui está o relatório de ${nome}, com o que você comprou pelo portal no mês, separado por departamento. Dá para imprimir ou salvar em PDF.`:'Claro! Montei o relatório com tudo o que você comprou pelo portal no ano, mês a mês e por departamento (limpeza, descartáveis, copa…). Dá para imprimir ou salvar em PDF.');
+  const b=document.createElement('button');b.type='button';b.className='sz-chip';b.textContent=mes?`📊 Abrir relatório de ${nome}`:'📊 Abrir meu relatório';b.addEventListener('click',()=>navigate(mes?'rel:'+mes:'rel'));
+  m.appendChild(document.createElement('br'));m.appendChild(b);relRecente=true;scroll();return;
  }
+ relRecente=false;
  const oldHistory=history.slice(-12);
  const typing=say('O Souzinha está escrevendo…');
  typing.classList.add('sz-typing');
