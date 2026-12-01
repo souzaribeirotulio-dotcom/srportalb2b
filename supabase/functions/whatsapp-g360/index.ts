@@ -1,0 +1,723 @@
+/* =====================================================================
+   whatsapp-g360 — remarketing do Portal B2B pelo WhatsApp e por e-mail (Resend).
+
+   Gatilhos (cada um liga e desliga no painel, com prazo e texto próprios):
+   - cadastro_sem_senha: ficha criada (aprovado com código do G360) e o cliente ainda não entrou.
+   - sem_primeira_compra: já entrou no portal e ainda não fez pedido.
+   - carrinho_abandonado: deixou itens no carrinho e não finalizou.
+   Recebe quem se cadastrou pelo portal (aceita_whatsapp, gravado em todo cadastro por decisão da Souza
+   Ribeiro), não está na lista de saída e não recebeu nada nos últimos N dias (intervalo do painel).
+
+   Cada gatilho escolhe os canais (WhatsApp, e-mail ou os dois).
+   WhatsApp de verdade: segredos WHATSAPP_ENDPOINT e WHATSAPP_CHAVE (API do parceiro) + "WhatsApp ligado".
+   E-mail de verdade: os mesmos segredos do Resend da ponte (EMAIL_ENDPOINT, EMAIL_CHAVE) + "E-mail ligado";
+   remetente em REMARKETING_REMETENTE (padrão "Souza Ribeiro <ofertas@souzaribeiro.net>").
+   Fora disso, o canal roda em MODO SIMULAÇÃO: escolhe quem receberia e registra (modo "simulado").
+   Todo e-mail leva "Não quero mais receber" (página /sair-emails do portal) e List-Unsubscribe de um clique.
+
+   Ações (POST, só Content-Type, origens de PORTAL_ORIGENS, token do operador do G360):
+   - config_ler, config_salvar {envio_ligado, intervalo_dias, gatilhos}
+   - rodar {simular?}  → roda os gatilhos agora
+   - manual_contar / manual_teste {para} / manual_enviar {confirmar} → envio manual escrito no painel
+     {canal, publico (todos|aprovados|pendentes), cidade?, assunto, texto, modelo?}: respeita a lista de saída,
+     em lotes de 100 (campanha = id gerado no painel; o lote seguinte pula quem já recebeu)
+   - envios_listar     → últimos 100 envios (empresa, gatilho, final do telefone, modo)
+   - saida_adicionar {contato, motivo} (celular ou e-mail) / saidas_listar → quem pediu para não receber
+   - sair_email {t} (sem token de operador) → descadastro pelo link do e-mail
+   - resultados {dias} → por gatilho e canal: enviados, entregues, abertos, cliques, devolvidos, spam, saídas,
+     pedidos e faturamento em até 7 dias depois da mensagem (só pedido com nota, sem cancelado: SR Central)
+   Agendado (sem navegador): POST com o cabeçalho X-Agenda-Chave = chave "remarketing_agenda" do Vault
+   (conferida por remarketing_agenda_confere) ou o segredo antigo WHATSAPP_AGENDA_CHAVE.
+   Métricas (01/12/2026): o botão do e-mail e o link do WhatsApp passam por ?c=<envio> (marca o clique e leva
+   ao portal) e o e-mail leva um pixel ?a=<envio> (marca a abertura), ambos assinados. O webhook do Resend
+   (POST ?resend=1, assinado com RESEND_WEBHOOK_SECRET) marca entregue, devolvido e spam; devolução
+   definitiva e spam entram na lista de saída. O remetente do marketing é REMARKETING_REMETENTE (use um
+   subdomínio só de marketing, separado do e-mail dos links de senha).
+   Descadastro de um clique (provedor de e-mail): POST ?sair=<t> (GET só mostra o aviso).
+
+   Telefone e e-mail completos, token e chaves não vão para log nem para as tabelas de envio
+   (lá ficam só os 4 últimos dígitos, o e-mail mascarado e um resumo).
+   ===================================================================== */
+import { createClient } from "npm:@supabase/supabase-js@2.119.0";
+
+function obrigatoria(nome: string): string {
+  const v = Deno.env.get(nome)?.trim();
+  if (!v || v === "<preencha>") throw new Error(`Configure ${nome}`);
+  return v;
+}
+const API = obrigatoria("G360_BASE_URL").replace(/\/$/, "");
+const LOJA = obrigatoria("G360_LOJA");
+if (!/^[a-f0-9]{16}$/.test(LOJA)) throw new Error("Configure G360_LOJA");
+const ORIGENS = new Set(obrigatoria("PORTAL_ORIGENS").split(",").map((o) => o.trim()));
+const chaveAdmin = JSON.parse(obrigatoria("SUPABASE_SECRET_KEYS")).default as string;
+const admin = createClient(obrigatoria("SUPABASE_URL"), chaveAdmin, {
+  auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+});
+const PORTAL = [...ORIGENS].find((o) => o.startsWith("https://")) ?? "";
+
+const segredo = (n: string) => { const v = Deno.env.get(n)?.trim() ?? ""; return v === "<preencha>" ? "" : v; };
+const ENDPOINT = segredo("WHATSAPP_ENDPOINT");
+const CHAVE_WPP = segredo("WHATSAPP_CHAVE");
+const CHAVE_AGENDA = segredo("WHATSAPP_AGENDA_CHAVE");
+const provedorPronto = () => /^https:\/\/[^\s]+$/.test(ENDPOINT) && CHAVE_WPP.length >= 10;
+const EMAIL_ENDPOINT = segredo("EMAIL_ENDPOINT");
+const EMAIL_CHAVE = segredo("EMAIL_CHAVE");
+const REMETENTE = segredo("REMARKETING_REMETENTE") || "Souza Ribeiro <ofertas@souzaribeiro.net>";
+const emailPronto = () => /^https:\/\/[^\s]+$/.test(EMAIL_ENDPOINT) && EMAIL_CHAVE.length >= 10;
+const SUPABASE_URL = obrigatoria("SUPABASE_URL").replace(/\/$/, "");
+const WEBHOOK_RESEND = segredo("RESEND_WEBHOOK_SECRET");
+const SR_PEDIDOS = "https://cvhcgihumdvytjvbkxvt.supabase.co/functions/v1/portal-pedidos";
+const URL_FUNCAO = `${SUPABASE_URL}/functions/v1/whatsapp-g360`;
+const MAX_POR_RODADA = 50;
+const MAX_MANUAL = 100; // por lote: o painel manda o próximo lote da mesma campanha sem repetir ninguém
+const RITMO_EMAIL_MS = 500; // o Resend aceita poucas mensagens por segundo
+const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+type Gatilho = { ativo: boolean; espera: number; modelo: string; texto: string; canais: { whatsapp: boolean; email: boolean }; assunto: string; email_texto: string };
+const DEF: Record<string, { rotulo: string; unidade: "horas" | "dias"; min: number; max: number; padrao: Gatilho }> = {
+  cadastro_sem_senha: {
+    rotulo: "Cadastrou e não criou a senha", unidade: "horas", min: 1, max: 168,
+    padrao: { ativo: false, espera: 24, modelo: "", texto: "Olá, {nome}! Seu acesso ao Portal B2B da Souza Ribeiro já está pronto. Entre em {portal}, toque em Entrar e depois em \"Ainda não tenho senha\" para criar a sua e ver os seus preços.",
+      canais: { whatsapp: true, email: true }, assunto: "{nome}, seu acesso ao Portal B2B está pronto",
+      email_texto: "Olá, {nome}!\n\nO acesso da {empresa} ao Portal B2B da Souza Ribeiro já está pronto. Falta só criar a sua senha: entre no portal, toque em Entrar e depois em \"Ainda não tenho senha\".\n\nOs seus preços e as compras já estão liberados." },
+  },
+  sem_primeira_compra: {
+    rotulo: "Entrou e ainda não comprou", unidade: "dias", min: 1, max: 30,
+    padrao: { ativo: false, espera: 3, modelo: "", texto: "Olá, {nome}! Os seus preços na Souza Ribeiro já estão liberados no portal. Que tal fazer o primeiro pedido? {portal}",
+      canais: { whatsapp: true, email: true }, assunto: "{nome}, seus preços já estão liberados",
+      email_texto: "Olá, {nome}!\n\nOs preços da {empresa} já estão liberados no Portal B2B da Souza Ribeiro: descartáveis, embalagens, limpeza e copa com preço de distribuidor.\n\nQue tal fazer o primeiro pedido? Leva poucos minutos." },
+  },
+  carrinho_abandonado: {
+    rotulo: "Deixou itens no carrinho", unidade: "horas", min: 1, max: 72,
+    padrao: { ativo: false, espera: 4, modelo: "", texto: "Olá, {nome}! Você deixou itens no carrinho do Portal B2B. É só entrar e finalizar: {portal}",
+      canais: { whatsapp: true, email: true }, assunto: "{nome}, você deixou itens no carrinho",
+      email_texto: "Olá, {nome}!\n\nVocê deixou itens no carrinho do Portal B2B da Souza Ribeiro. Eles continuam lá: é só entrar e finalizar o pedido.\n\n{itens}" },
+  },
+};
+
+const texto = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+async function resumo(t: string) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t))), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+/** Celular brasileiro → 55DDDNÚMERO, ou null. */
+function telefone(v: unknown): string | null {
+  let x = String(v ?? "").replace(/\D/g, "");
+  if ((x.length === 12 || x.length === 13) && x.startsWith("55")) x = x.slice(2);
+  if ((x.length === 11 || x.length === 12) && x.startsWith("0")) x = x.slice(1);
+  return /^[1-9][0-9]{9,10}$/.test(x) ? `55${x}` : null;
+}
+const destino = (fone: string) => resumo(`${LOJA}|${fone}`);
+const emailValido = (v: unknown) => { const e = texto(v, 160).toLowerCase(); return /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(e) ? e : null; };
+const destinoEmail = (email: string) => resumo(`${LOJA}|email|${email}`);
+const mascarar = (email: string) => { const [u, d] = email.split("@"); return `${u.slice(0, 2)}***@${d}`.slice(0, 80); };
+
+/* ---------- descadastro do e-mail (link assinado; não expõe o endereço) ---------- */
+let chaveSair: CryptoKey | null = null;
+async function assinatura(dest: string) {
+  if (!chaveSair) chaveSair = await crypto.subtle.importKey("raw", new TextEncoder().encode(`remarketing-sair|${chaveAdmin}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const b = new Uint8Array(await crypto.subtle.sign("HMAC", chaveSair, new TextEncoder().encode(`sair|${LOJA}|${dest}`)));
+  return Array.from(b.slice(0, 16), (x) => x.toString(16).padStart(2, "0")).join("");
+}
+const tokenSair = async (dest: string) => `${dest}.${await assinatura(dest)}`;
+/** Confere o link e põe o e-mail na lista de saída. true = feito (ou já estava). */
+async function sairPorToken(t: unknown): Promise<boolean> {
+  const m = /^([a-f0-9]{64})\.([a-f0-9]{32})$/.exec(String(t ?? ""));
+  if (!m || (await assinatura(m[1])) !== m[2]) return false;
+  const { error } = await admin.from("whatsapp_saidas").upsert({ loja: LOJA, destinatario: m[1], canal: "email", motivo: "Pediu pelo link do e-mail" }, { onConflict: "loja,destinatario", ignoreDuplicates: true });
+  if (error) throw error;
+  return true;
+}
+const primeiroNome = (v: unknown) => texto(v, 60).split(/\s+/)[0] || "";
+
+/* ---------- operador do G360 ---------- */
+const conferidos = new Map<string, { ate: number; nome: string; codigo: number; usuario: string }>();
+async function operador(token: string): Promise<{ nome: string; codigo: number; usuario: string } | null> {
+  if (!/^op_[A-Za-z0-9_-]{20,80}$/.test(token)) return null;
+  const h = await resumo(token);
+  const c = conferidos.get(h);
+  if (c && c.ate > Date.now()) return c;
+  const r = await fetch(`${API}/b2b/v1/lojas/${LOJA}/operadores/me`, { headers: { Authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(10_000) });
+  if (r.status === 401) { conferidos.delete(h); await r.body?.cancel(); return null; }
+  if (!r.ok) { await r.body?.cancel(); throw new Error(`operadores/me ${r.status}`); }
+  const o = (await r.json())?.dados?.operador ?? {};
+  if (!Number.isSafeInteger(o.codigo)) throw new Error("me sem operador");
+  const v = { ate: Date.now() + 60_000, nome: texto(o.nome || o.usuario, 80) || "Equipe", codigo: o.codigo as number, usuario: texto(o.usuario, 60) };
+  conferidos.set(h, v);
+  if (conferidos.size > 300) for (const [k, x] of conferidos) if (x.ate < Date.now()) conferidos.delete(k);
+  return v;
+}
+/** Permissão própria do painel (tabela painel_operadores, gravada pela função permissoes-g360). */
+async function podeRemarketing(op: { codigo: number; usuario: string; nome: string }) {
+  await admin.from("painel_operadores").upsert({ loja: LOJA, codigo: op.codigo, usuario: op.usuario, nome: op.nome, visto_em: new Date().toISOString() }, { onConflict: "loja,codigo" });
+  const { data, error } = await admin.rpc("painel_permissoes_efetivas", { p_loja: LOJA, p_codigo: op.codigo });
+  if (error) throw error;
+  return Array.isArray(data) && data.includes("remarketing");
+}
+
+/* ---------- configuração ---------- */
+async function lerConfig() {
+  const { data, error } = await admin.from("whatsapp_config").select("envio_ligado, email_ligado, intervalo_dias, gatilhos, atualizado_em, atualizado_por").eq("loja", LOJA).maybeSingle();
+  if (error) throw error;
+  const g = (data?.gatilhos ?? {}) as Record<string, Partial<Gatilho>>;
+  const gatilhos: Record<string, Gatilho> = {};
+  for (const [k, d] of Object.entries(DEF)) gatilhos[k] = { ...d.padrao, ...(g[k] ?? {}), canais: { ...d.padrao.canais, ...(g[k]?.canais ?? {}) } };
+  return { envio_ligado: data?.envio_ligado === true, email_ligado: data?.email_ligado === true, intervalo_dias: data?.intervalo_dias ?? 3, gatilhos, atualizado_em: data?.atualizado_em ?? null, atualizado_por: data?.atualizado_por ?? null };
+}
+
+function validarGatilhos(entrada: unknown): Record<string, Gatilho> | string {
+  const g = (entrada ?? {}) as Record<string, Record<string, unknown>>;
+  const saida: Record<string, Gatilho> = {};
+  for (const [k, d] of Object.entries(DEF)) {
+    const x = g[k] ?? {};
+    const espera = Number(x.espera);
+    if (!Number.isInteger(espera) || espera < d.min || espera > d.max) return `${d.rotulo}: o prazo vai de ${d.min} a ${d.max} ${d.unidade}.`;
+    const t = texto(x.texto, 700);
+    if (t.length < 10) return `${d.rotulo}: escreva a mensagem.`;
+    const modelo = texto(x.modelo, 80);
+    if (modelo && !/^[a-z0-9_]{1,80}$/.test(modelo)) return `${d.rotulo}: o nome do modelo usa só letras minúsculas, números e _ (como está aprovado na Meta).`;
+    const cx = (x.canais ?? {}) as Record<string, unknown>;
+    const canais = { whatsapp: cx.whatsapp === true, email: cx.email === true };
+    if (x.ativo === true && !canais.whatsapp && !canais.email) return `${d.rotulo}: escolha WhatsApp, e-mail ou os dois.`;
+    const assunto = texto(x.assunto, 120); const emailTexto = texto(x.email_texto, 2000);
+    if (canais.email && assunto.length < 3) return `${d.rotulo}: escreva o assunto do e-mail.`;
+    if (canais.email && emailTexto.length < 10) return `${d.rotulo}: escreva o texto do e-mail.`;
+    saida[k] = { ativo: x.ativo === true, espera, modelo, texto: t, canais, assunto, email_texto: emailTexto };
+  }
+  return saida;
+}
+
+/* ---------- candidatos de cada gatilho ---------- */
+type Item = { produto_id: number; nome: string; quantidade: string; unidade: string };
+type Cand = { gatilho: string; ref: string; empresa: string; nome: string; fone: string | null; email: string | null; comprador: number | null; itens?: Item[] };
+const horasAtras = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+
+/** Cadastros com aceite, por código do G360 (o mais recente de cada cliente). */
+async function cadastrosComAceite(codigos?: number[]) {
+  let q = admin.from("portal_cadastros").select("id, codigo_g360, razao_social, fantasia, responsavel, whats, email, criado_em, status")
+    .eq("loja", LOJA).eq("aceita_whatsapp", true).not("codigo_g360", "is", null).order("criado_em", { ascending: false }).limit(1000);
+  if (codigos) { if (!codigos.length) return new Map(); q = q.in("codigo_g360", codigos.slice(0, 500)); }
+  const { data, error } = await q;
+  if (error) throw error;
+  const m = new Map<number, NonNullable<typeof data>[number]>();
+  for (const c of data ?? []) if (!m.has(c.codigo_g360)) m.set(c.codigo_g360, c);
+  return m;
+}
+
+async function compradoresComPedido(codigos: number[], desde?: Map<number, string>) {
+  if (!codigos.length) return new Set<number>();
+  const { data, error } = await admin.from("portal_eventos").select("comprador_codigo, criado_em").eq("loja", LOJA).eq("tipo", "pedido").in("comprador_codigo", codigos.slice(0, 500));
+  if (error) throw error;
+  const s = new Set<number>();
+  for (const e of data ?? []) { const d = desde?.get(e.comprador_codigo); if (!d || e.criado_em >= d) s.add(e.comprador_codigo); }
+  return s;
+}
+
+async function candidatos(cfg: Awaited<ReturnType<typeof lerConfig>>): Promise<Cand[]> {
+  const lista: Cand[] = [];
+  const add = (gatilho: string, ref: string, c: { codigo_g360?: number | null; razao_social?: string | null; fantasia?: string | null; responsavel?: string | null; whats?: string | null; email?: string | null }, itens?: Item[]) => {
+    const fone = telefone(c.whats); const email = emailValido(c.email);
+    if (fone || email) lista.push({ gatilho, ref, empresa: texto(c.fantasia || c.razao_social, 200), nome: primeiroNome(c.responsavel) || texto(c.fantasia || c.razao_social, 60), fone, email,
+      comprador: Number.isSafeInteger(Number(c.codigo_g360)) && Number(c.codigo_g360) > 0 ? Number(c.codigo_g360) : null, itens });
+  };
+  const g = cfg.gatilhos;
+
+  if (g.cadastro_sem_senha.ativo) {
+    const { data, error } = await admin.from("portal_cadastros").select("id, codigo_g360, razao_social, fantasia, responsavel, whats, email")
+      .eq("loja", LOJA).eq("aceita_whatsapp", true).eq("status", "aprovado").not("codigo_g360", "is", null)
+      .lte("criado_em", horasAtras(g.cadastro_sem_senha.espera)).gte("criado_em", horasAtras(24 * 7)).limit(500);
+    if (error) throw error;
+    const cods = (data ?? []).map((c) => c.codigo_g360 as number);
+    const { data: ac, error: e2 } = cods.length ? await admin.from("portal_acessos").select("comprador_codigo").eq("loja", LOJA).in("comprador_codigo", cods) : { data: [], error: null };
+    if (e2) throw e2;
+    const entrou = new Set((ac ?? []).map((a) => a.comprador_codigo));
+    for (const c of data ?? []) if (!entrou.has(c.codigo_g360)) add("cadastro_sem_senha", `cad:${c.id}`, c);
+  }
+
+  if (g.sem_primeira_compra.ativo) {
+    const { data, error } = await admin.from("portal_acessos").select("comprador_codigo")
+      .eq("loja", LOJA).lte("primeiro_em", horasAtras(24 * g.sem_primeira_compra.espera)).gte("primeiro_em", horasAtras(24 * 60)).limit(500);
+    if (error) throw error;
+    const cods = (data ?? []).map((a) => a.comprador_codigo as number);
+    const [cads, compraram] = await Promise.all([cadastrosComAceite(cods), compradoresComPedido(cods)]);
+    for (const cod of cods) { const c = cads.get(cod); if (c && !compraram.has(cod)) add("sem_primeira_compra", `cli:${cod}`, c); }
+  }
+
+  if (g.carrinho_abandonado.ativo) {
+    const { data, error } = await admin.from("portal_carrinhos").select("comprador_codigo, linhas, atualizado_em")
+      .eq("loja", LOJA).lte("atualizado_em", horasAtras(g.carrinho_abandonado.espera)).gte("atualizado_em", horasAtras(72)).limit(500);
+    if (error) throw error;
+    const cheios = (data ?? []).filter((c) => Array.isArray(c.linhas) && c.linhas.length > 0);
+    const cods = cheios.map((c) => c.comprador_codigo as number);
+    const desde = new Map(cheios.map((c) => [c.comprador_codigo as number, c.atualizado_em as string]));
+    const [cads, compraram] = await Promise.all([cadastrosComAceite(cods), compradoresComPedido(cods, desde)]);
+    for (const c of cheios) {
+      const cad = cads.get(c.comprador_codigo);
+      if (cad && !compraram.has(c.comprador_codigo)) add("carrinho_abandonado", `car:${c.comprador_codigo}:${Date.parse(c.atualizado_em)}`, cad, itensDoCarrinho(c.linhas));
+    }
+  }
+  return lista;
+}
+
+/** Itens do carrinho guardado (nome do portal, quantidade, unidade), sem preço: o preço é o do momento, no portal. */
+function itensDoCarrinho(linhas: unknown): Item[] {
+  return (Array.isArray(linhas) ? linhas : []).slice(0, 8).map((l: Record<string, unknown>) => ({
+    produto_id: Number(l?.produto_id), nome: texto(l?.nome, 120), quantidade: texto(String(l?.quantidade ?? ""), 12).replace(".", ","), unidade: texto(String(l?.unidadeNome ?? l?.unidade ?? ""), 20),
+  })).filter((i) => Number.isSafeInteger(i.produto_id) && i.produto_id > 0 && i.nome);
+}
+const textoItens = (c: Cand) => (c.itens?.length ? c.itens.map((i) => `• ${i.quantidade}${i.unidade ? ` ${i.unidade}` : ""} — ${i.nome}`).join("\n") : "");
+
+/* ---------- envio ---------- */
+function montarTexto(t: string, c: Cand, portal = PORTAL) {
+  return t.replaceAll("{nome}", c.nome || "tudo bem").replaceAll("{empresa}", c.empresa || "sua empresa").replaceAll("{portal}", portal)
+    .replaceAll("{itens}", textoItens(c)).replace(/\n{3,}/g, "\n\n").trim().slice(0, 2000);
+}
+
+/* ---------- métricas: links assinados de clique e de abertura, por envio ---------- */
+let chaveMetrica: CryptoKey | null = null;
+async function assinaEnvio(id: number) {
+  if (!chaveMetrica) chaveMetrica = await crypto.subtle.importKey("raw", new TextEncoder().encode(`remarketing-metrica|${chaveAdmin}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const b = new Uint8Array(await crypto.subtle.sign("HMAC", chaveMetrica, new TextEncoder().encode(`envio|${LOJA}|${id}`)));
+  return Array.from(b.slice(0, 10), (x) => x.toString(16).padStart(2, "0")).join("");
+}
+const tokenEnvio = async (id: number) => `${id}.${await assinaEnvio(id)}`;
+async function envioDoToken(t: string | null): Promise<number | null> {
+  const m = /^([0-9]{1,15})\.([a-f0-9]{20})$/.exec(String(t ?? ""));
+  if (!m) return null;
+  return (await assinaEnvio(Number(m[1]))) === m[2] ? Number(m[1]) : null;
+}
+/** Marca o evento uma vez (a primeira vez vale). */
+async function marcar(id: number, campo: "aberto_em" | "clicado_em" | "entregue_em" | "devolvido_em" | "spam_em", quando = new Date().toISOString()) {
+  await admin.from("whatsapp_envios").update({ [campo]: quando }).eq("loja", LOJA).eq("id", id).is(campo, null);
+}
+const PIXEL = Uint8Array.from(atob("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"), (c) => c.charCodeAt(0));
+
+/** Registra o envio antes de mandar (para o link de clique levar o id) e devolve o id. */
+async function registrarEnvio(linha: Record<string, unknown>): Promise<number | null> {
+  const { data, error } = await admin.from("whatsapp_envios").insert(linha).select("id").single();
+  if (error) { if (error.code === "23505") return null; throw error; }
+  return Number(data.id);
+}
+
+/** Foto de capa pública (vitrine) dos itens, para o e-mail do carrinho. Sem vitrine, vai sem foto. */
+async function fotosVitrine(ids: number[]): Promise<Map<number, string>> {
+  const m = new Map<number, string>();
+  if (!ids.length) return m;
+  try {
+    const r = await fetch(`${API}/b2b/v1/lojas/${LOJA}/vitrine/produtos?ids=${[...new Set(ids)].slice(0, 50).join(",")}&limite=50`, { redirect: "error", signal: AbortSignal.timeout(8000) });
+    if (!r.ok) { await r.body?.cancel(); return m; }
+    for (const p of (await r.json())?.dados ?? []) {
+      const item = Array.isArray(p?.fotos) && p.fotos.length ? Number(p.fotos[0]) : 0;
+      if (Number.isSafeInteger(p?.id) && item > 0) m.set(Number(p.id), `${API}/b2b/v1/lojas/${LOJA}/vitrine/produtos/${Number(p.id)}/fotos/${item}`);
+    }
+  } catch { /* sem foto */ }
+  return m;
+}
+const escHtml = (t: string) => t.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] as string);
+
+/** API do parceiro. Formato provisório (genérico): ajustar à documentação do parceiro antes de ligar o envio. */
+async function enviarParceiro(fone: string, modelo: string, mensagem: string, c: Cand): Promise<{ ok: boolean; detalhe: string }> {
+  try {
+    const r = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${CHAVE_WPP}` },
+      body: JSON.stringify({ telefone: fone, modelo: modelo || null, variaveis: [c.nome, PORTAL], texto: mensagem }),
+      redirect: "error", signal: AbortSignal.timeout(15_000),
+    });
+    await r.body?.cancel();
+    return { ok: r.ok, detalhe: r.ok ? "Enviado ao parceiro." : `Parceiro recusou (${r.status}).` };
+  } catch (e) {
+    return { ok: false, detalhe: `Sem resposta do parceiro (${(e as Error)?.name ?? "erro"}).` };
+  }
+}
+
+/** E-mail pelo Resend, com o visual do portal, botão para entrar e o descadastro (link + um clique). */
+async function enviarEmail(para: string, dest: string, assunto: string, corpo: string, envio: number | null = null, itens: Item[] = []): Promise<{ ok: boolean; detalhe: string; provedor_id?: string }> {
+  const t = await tokenSair(dest);
+  const sairPagina = `${PORTAL}/sair-emails#t=${t}`;
+  const sairUmClique = `${SUPABASE_URL}/functions/v1/whatsapp-g360?sair=${t}`;
+  const te = envio ? await tokenEnvio(envio) : null;
+  const linkPortal = te ? `${URL_FUNCAO}?c=${te}` : PORTAL;
+  // A lista de itens vira uma tabela com foto; no texto puro ela fica como está.
+  const semItens = itens.length ? corpo.replace(textoItens({ itens } as Cand), "").trim() : corpo;
+  const fotos = itens.length ? await fotosVitrine(itens.map((i) => i.produto_id)) : new Map<number, string>();
+  const tabela = itens.length ? `<table role="presentation" style="width:100%;border-collapse:collapse;margin:4px 0 18px">${itens.map((i) =>
+    `<tr><td style="width:64px;padding:8px 10px 8px 0;border-top:1px solid #eef1ed">${fotos.get(i.produto_id) ? `<img src="${escHtml(fotos.get(i.produto_id)!)}" width="56" height="56" alt="" style="display:block;width:56px;height:56px;object-fit:contain;border-radius:8px;background:#f5f7f4">` : `<div style="width:56px;height:56px;border-radius:8px;background:#f5f7f4"></div>`}</td>` +
+    `<td style="padding:8px 0;border-top:1px solid #eef1ed;font-size:14px"><b>${escHtml(i.nome)}</b><br><span style="color:#6b7a72">${escHtml(i.quantidade)}${i.unidade ? ` ${escHtml(i.unidade)}` : ""}</span></td></tr>`).join("")}</table>` : "";
+  const paragrafos = semItens.split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px">${escHtml(p).replace(/\n/g, "<br>")}</p>`).join("") + tabela;
+  const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#17242e">` +
+    `<div style="background:#061505;padding:20px 22px;border-radius:14px 14px 0 0"><span style="color:#b2e04a;font-weight:800;font-size:20px">Souza Ribeiro</span>` +
+    `<span style="color:#a9c19a;font-size:13px;margin-left:8px">Portal B2B</span></div>` +
+    `<div style="border:1px solid #e2e6e1;border-top:none;padding:24px;border-radius:0 0 14px 14px;font-size:15px;line-height:1.5">${paragrafos}` +
+    (PORTAL ? `<p style="text-align:center;margin:24px 0"><a href="${escHtml(linkPortal)}" style="background:#b2e04a;color:#132c09;text-decoration:none;font-weight:700;padding:13px 24px;border-radius:10px;display:inline-block">Entrar no portal</a></p>` : "") +
+    `<p style="font-size:12px;color:#6b7a72;margin-top:24px;border-top:1px solid #e2e6e1;padding-top:12px">Você recebe este e-mail porque se cadastrou no Portal B2B da Souza Ribeiro. ` +
+    `<a href="${escHtml(sairPagina)}" style="color:#4b5a52">Não quero mais receber</a></p></div>` +
+    (te ? `<img src="${escHtml(`${URL_FUNCAO}?a=${te}`)}" width="1" height="1" alt="" style="display:block;border:0">` : "") + `</div>`;
+  const textoPuro = `${corpo}\n\nEntrar no portal: ${linkPortal}\n\nNão quer mais receber? ${sairPagina}`;
+  try {
+    const r = await fetch(EMAIL_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${EMAIL_CHAVE}` },
+      body: JSON.stringify({ from: REMETENTE, to: [para], subject: assunto, html, text: textoPuro,
+        headers: { "List-Unsubscribe": `<${sairUmClique}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } }),
+      redirect: "error", signal: AbortSignal.timeout(15_000),
+    });
+    let tipo = ""; let provedor_id: string | undefined;
+    const j = await r.json().catch(() => null);
+    if (!r.ok) tipo = typeof j?.name === "string" && /^[a-z_]{1,60}$/.test(j.name) ? ` ${j.name}` : "";
+    else if (typeof j?.id === "string" && /^[A-Za-z0-9-]{8,80}$/.test(j.id)) provedor_id = j.id;
+    return { ok: r.ok, detalhe: r.ok ? "Aceito pelo Resend." : `Resend recusou (${r.status}${tipo}).`, provedor_id };
+  } catch (e) {
+    return { ok: false, detalhe: `Sem resposta do Resend (${(e as Error)?.name ?? "erro"}).` };
+  }
+}
+
+async function rodar(forcarSimulacao: boolean) {
+  const cfg = await lerConfig();
+  const realWpp = !forcarSimulacao && cfg.envio_ligado && provedorPronto();
+  const realEmail = !forcarSimulacao && cfg.email_ligado && emailPronto();
+  const lista = await candidatos(cfg);
+  const res = { modo: realWpp || realEmail ? "real" : "simulacao", candidatos: lista.length, enviados: 0, simulados: 0, erros: 0, pulados: 0 };
+  if (!lista.length) return res;
+
+  const limiteDias = new Date(Date.now() - cfg.intervalo_dias * 86_400_000).toISOString();
+  const dia = new Date(Date.now() - 86_400_000).toISOString();
+  const { data: saidas } = await admin.from("whatsapp_saidas").select("destinatario").eq("loja", LOJA);
+  const fora = new Set((saidas ?? []).map((x) => x.destinatario));
+  const { data: recentes } = await admin.from("whatsapp_envios").select("canal, gatilho, ref, destinatario, modo, criado_em").eq("loja", LOJA).gte("criado_em", horasAtras(24 * 60)).limit(5000);
+  const jaReal = new Set((recentes ?? []).filter((e) => e.modo !== "simulado").map((e) => `${e.canal}|${e.gatilho}|${e.ref}`));
+  const simHoje = new Set((recentes ?? []).filter((e) => e.modo === "simulado" && e.criado_em >= dia).map((e) => `${e.canal}|${e.gatilho}|${e.ref}`));
+  // Intervalo entre mensagens (por canal: cada destino é de um canal): na simulação conta o simulado; no real, só o enviado.
+  const ultimo = new Map<string, string>();
+  for (const e of recentes ?? []) {
+    const real = e.canal === "email" ? realEmail : realWpp;
+    if ((real ? e.modo === "enviado" : e.modo !== "erro") && (!ultimo.has(e.destinatario) || e.criado_em > ultimo.get(e.destinatario)!)) ultimo.set(e.destinatario, e.criado_em);
+  }
+
+  let feitos = 0;
+  for (const c of lista) {
+    const g = cfg.gatilhos[c.gatilho];
+    const canais: Array<["whatsapp" | "email", string]> = [];
+    if (g.canais.whatsapp && c.fone) canais.push(["whatsapp", c.fone]);
+    if (g.canais.email && c.email) canais.push(["email", c.email]);
+    for (const [canal, contato] of canais) {
+      if (feitos >= MAX_POR_RODADA) { res.pulados++; continue; }
+      const real = canal === "email" ? realEmail : realWpp;
+      const dest = canal === "email" ? await destinoEmail(contato) : await destino(contato);
+      const chave = `${canal}|${c.gatilho}|${c.ref}`;
+      if (fora.has(dest) || jaReal.has(chave) || (!real && simHoje.has(chave)) || (ultimo.get(dest) ?? "") >= limiteDias) { res.pulados++; continue; }
+      let modo: "simulado" | "enviado" | "erro" = "simulado";
+      // Grava antes (já como "enviado", para o índice único segurar repetição) e corrige se falhar.
+      const id = await registrarEnvio({
+        loja: LOJA, canal, gatilho: c.gatilho, ref: c.ref, empresa: c.empresa || null, destinatario: dest, comprador_codigo: c.comprador,
+        modo: real ? "enviado" : "simulado", detalhe: real ? "Enviando…" : "Simulação: nada foi enviado.",
+        telefone_final: canal === "whatsapp" ? contato.slice(-4) : null, email_mascara: canal === "email" ? mascarar(contato) : null,
+      });
+      if (id === null) { res.pulados++; continue; }
+      if (real) {
+        const portal = `${URL_FUNCAO}?c=${await tokenEnvio(id)}`;
+        const r = canal === "email"
+          ? await enviarEmail(contato, dest, montarTexto(g.assunto, c).slice(0, 150), montarTexto(g.email_texto, c), id, c.itens ?? [])
+          : await enviarParceiro(contato, g.modelo, montarTexto(g.texto, c, portal), c);
+        modo = r.ok ? "enviado" : "erro";
+        await admin.from("whatsapp_envios").update({ modo, detalhe: r.detalhe, provedor_id: (r as { provedor_id?: string }).provedor_id ?? null }).eq("id", id);
+      }
+      ultimo.set(dest, new Date().toISOString()); feitos++;
+      if (modo === "enviado") res.enviados++; else if (modo === "erro") res.erros++; else res.simulados++;
+      if (real && canal === "email") await esperar(RITMO_EMAIL_MS);
+    }
+  }
+  return res;
+}
+
+/* ---------- envio manual (campanha escrita no painel) ---------- */
+type Publico = "todos" | "aprovados" | "pendentes";
+async function publicoManual(publico: Publico, cidade: string) {
+  let q = admin.from("portal_cadastros").select("id, codigo_g360, razao_social, fantasia, responsavel, whats, email, cidade, status")
+    .eq("loja", LOJA).eq("aceita_whatsapp", true).order("criado_em", { ascending: false }).limit(2000);
+  if (publico === "aprovados") q = q.eq("status", "aprovado");
+  if (publico === "pendentes") q = q.eq("status", "pendente");
+  if (cidade) q = q.ilike("cidade", cidade.replace(/[%_]/g, ""));
+  const { data, error } = await q;
+  if (error) throw error;
+  return data ?? [];
+}
+
+/** Destinatários de uma campanha, já sem quem saiu da lista e sem contato repetido. */
+async function destinatariosManual(canal: "whatsapp" | "email", publico: Publico, cidade: string) {
+  const [lista, { data: saidas }] = await Promise.all([publicoManual(publico, cidade), admin.from("whatsapp_saidas").select("destinatario").eq("loja", LOJA)]);
+  const fora = new Set((saidas ?? []).map((x) => x.destinatario));
+  const vistos = new Set<string>(); const saida: Array<{ c: Cand; contato: string; dest: string }> = [];
+  for (const k of lista) {
+    const contato = canal === "email" ? emailValido(k.email) : telefone(k.whats);
+    if (!contato) continue;
+    const dest = canal === "email" ? await destinoEmail(contato) : await destino(contato);
+    if (fora.has(dest) || vistos.has(dest)) continue;
+    vistos.add(dest);
+    saida.push({ contato, dest, c: { gatilho: "manual", ref: `cad:${k.id}`, empresa: texto(k.fantasia || k.razao_social, 200), nome: primeiroNome(k.responsavel) || texto(k.fantasia || k.razao_social, 60), fone: canal === "whatsapp" ? contato : null, email: canal === "email" ? contato : null, comprador: Number(k.codigo_g360) > 0 ? Number(k.codigo_g360) : null } });
+  }
+  return saida;
+}
+
+function lerCampanha(d: Record<string, unknown>) {
+  const canal = d.canal === "whatsapp" ? "whatsapp" : d.canal === "email" ? "email" : null;
+  const publico = (["todos", "aprovados", "pendentes"].includes(String(d.publico)) ? d.publico : "todos") as Publico;
+  const cidade = texto(d.cidade, 60);
+  const assunto = texto(d.assunto, 120); const corpo = texto(d.texto, 2000); const modelo = texto(d.modelo, 80);
+  if (!canal) return "Escolha o canal: e-mail ou WhatsApp.";
+  if (canal === "email" && assunto.length < 3) return "Escreva o assunto do e-mail.";
+  if (corpo.length < 10) return "Escreva a mensagem.";
+  if (canal === "whatsapp" && modelo && !/^[a-z0-9_]{1,80}$/.test(modelo)) return "O nome do modelo usa só letras minúsculas, números e _.";
+  return { canal, publico, cidade, assunto, corpo, modelo } as const;
+}
+const canalPronto = (canal: string) => (canal === "email" ? emailPronto() : provedorPronto());
+
+/* ---------- servidor ---------- */
+/* ---------- webhook do Resend (assinatura Svix: id.timestamp.corpo com a chave whsec_) ---------- */
+async function webhookResendValido(req: Request, corpo: string): Promise<boolean> {
+  if (!/^whsec_[A-Za-z0-9+/=]{20,}$/.test(WEBHOOK_RESEND)) return false;
+  const id = req.headers.get("svix-id") ?? ""; const ts = req.headers.get("svix-timestamp") ?? ""; const assin = req.headers.get("svix-signature") ?? "";
+  if (!id || !/^[0-9]{9,12}$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > 600) return false;
+  const chave = await crypto.subtle.importKey("raw", Uint8Array.from(atob(WEBHOOK_RESEND.slice(6)), (c) => c.charCodeAt(0)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const esperado = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign("HMAC", chave, new TextEncoder().encode(`${id}.${ts}.${corpo}`)))));
+  return assin.split(" ").some((p) => p.split(",")[1] === esperado);
+}
+async function eventoResend(ev: Record<string, unknown>) {
+  const tipo = String(ev?.type ?? ""); const d = (ev?.data ?? {}) as Record<string, unknown>;
+  const pid = typeof d.email_id === "string" ? d.email_id : "";
+  if (!/^[A-Za-z0-9-]{8,80}$/.test(pid)) return;
+  const quando = typeof ev?.created_at === "string" && !Number.isNaN(Date.parse(ev.created_at)) ? new Date(ev.created_at).toISOString() : new Date().toISOString();
+  const campo = ({ "email.delivered": "entregue_em", "email.opened": "aberto_em", "email.clicked": "clicado_em", "email.bounced": "devolvido_em", "email.complained": "spam_em" } as Record<string, string>)[tipo];
+  if (!campo) return;
+  const { data } = await admin.from("whatsapp_envios").select("id, destinatario, email_mascara").eq("loja", LOJA).eq("provedor_id", pid).maybeSingle();
+  if (!data) return;
+  await marcar(Number(data.id), campo as Parameters<typeof marcar>[1], quando);
+  // Spam e devolução definitiva: não manda mais para esse e-mail.
+  const definitiva = tipo === "email.bounced" && String((d.bounce as Record<string, unknown>)?.type ?? "").toLowerCase() !== "transient";
+  if (tipo === "email.complained" || definitiva) {
+    await admin.from("whatsapp_saidas").upsert({ loja: LOJA, destinatario: data.destinatario, canal: "email", email_mascara: data.email_mascara,
+      motivo: tipo === "email.complained" ? "Marcou o e-mail como spam" : "E-mail não existe (devolvido)" }, { onConflict: "loja,destinatario", ignoreDuplicates: true });
+  }
+}
+
+/* ---------- resultados (quadro do painel) ---------- */
+async function resultados(token: string, dias: number) {
+  const desde = horasAtras(24 * dias);
+  const envios: Array<Record<string, unknown>> = [];
+  for (let de = 0; de < 20000; de += 1000) {
+    const { data, error } = await admin.from("whatsapp_envios").select("id, canal, gatilho, comprador_codigo, entregue_em, aberto_em, clicado_em, devolvido_em, spam_em, criado_em")
+      .eq("loja", LOJA).eq("modo", "enviado").gte("criado_em", desde).order("criado_em").range(de, de + 999);
+    if (error) throw error;
+    envios.push(...(data ?? []));
+    if ((data ?? []).length < 1000) break;
+  }
+  // Pedidos do portal dos clientes que receberam, até 7 dias depois da mensagem.
+  const cods = [...new Set(envios.map((e) => Number(e.comprador_codigo)).filter((n) => n > 0))];
+  const pedidos: Array<{ pedido_id: number; comprador_codigo: number; valor: number; criado_em: string }> = [];
+  for (let i = 0; i < cods.length; i += 300) {
+    const { data, error } = await admin.from("portal_eventos").select("pedido_id, comprador_codigo, valor, criado_em").eq("loja", LOJA).eq("tipo", "pedido")
+      .in("comprador_codigo", cods.slice(i, i + 300)).gte("criado_em", desde).limit(5000);
+    if (error) throw error;
+    for (const p of data ?? []) pedidos.push({ pedido_id: Number(p.pedido_id), comprador_codigo: Number(p.comprador_codigo), valor: Number(p.valor) || 0, criado_em: String(p.criado_em) });
+  }
+  // Só pedido com nota e não cancelado (mesma regra do painel de vendas).
+  let conferido = true; let fat = new Set<number>(); let canc = new Set<number>();
+  const ids = [...new Set(pedidos.map((p) => p.pedido_id).filter((n) => n > 0))];
+  if (ids.length) {
+    try {
+      const r = await fetch(SR_PEDIDOS, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ acao: "cancelados", token, pedido_ids: ids }), signal: AbortSignal.timeout(8000) });
+      const j = r.ok ? await r.json() : null;
+      if (!Array.isArray(j?.faturados)) throw new Error("sem faturados");
+      fat = new Set(j.faturados.map(Number)); canc = new Set((j.cancelados ?? []).map(Number));
+    } catch { conferido = false; }
+  }
+  // Cada pedido conta para a mensagem mais recente que o cliente recebeu antes dele (até 7 dias).
+  const porCli = new Map<number, Array<Record<string, unknown>>>();
+  for (const e of envios) { const c = Number(e.comprador_codigo); if (c > 0) (porCli.get(c) ?? porCli.set(c, []).get(c)!).push(e); }
+  const conv = new Map<number, { pedidos: number; valor: number; aguardando: number }>();
+  for (const p of pedidos) {
+    if (canc.has(p.pedido_id)) continue;
+    const cand = (porCli.get(p.comprador_codigo) ?? []).filter((e) => String(e.criado_em) <= p.criado_em && Date.parse(p.criado_em) - Date.parse(String(e.criado_em)) <= 7 * 86_400_000);
+    const e = cand[cand.length - 1]; if (!e) continue;
+    const c = conv.get(Number(e.id)) ?? { pedidos: 0, valor: 0, aguardando: 0 };
+    if (!conferido || fat.has(p.pedido_id)) { c.pedidos++; c.valor += p.valor; } else c.aguardando++;
+    conv.set(Number(e.id), c);
+  }
+  const grupos = new Map<string, Record<string, number | string>>();
+  for (const e of envios) {
+    const k = `${e.gatilho}|${e.canal}`;
+    const g = grupos.get(k) ?? { gatilho: String(e.gatilho), canal: String(e.canal), enviados: 0, entregues: 0, abertos: 0, cliques: 0, devolvidos: 0, spam: 0, pedidos: 0, faturamento: 0, aguardando_nota: 0 };
+    (g.enviados as number)++;
+    if (e.entregue_em) (g.entregues as number)++;
+    if (e.aberto_em) (g.abertos as number)++;
+    if (e.clicado_em) (g.cliques as number)++;
+    if (e.devolvido_em) (g.devolvidos as number)++;
+    if (e.spam_em) (g.spam as number)++;
+    const c = conv.get(Number(e.id));
+    if (c) { (g.pedidos as number) += c.pedidos; g.faturamento = Math.round(((g.faturamento as number) + c.valor) * 100) / 100; (g.aguardando_nota as number) += c.aguardando; }
+    grupos.set(k, g);
+  }
+  const { count: saidas } = await admin.from("whatsapp_saidas").select("destinatario", { count: "exact", head: true }).eq("loja", LOJA).gte("criado_em", desde);
+  return { dias, grupos: [...grupos.values()], saidas: saidas ?? 0, nota_conferida: conferido, webhook_resend: WEBHOOK_RESEND.startsWith("whsec_") };
+}
+
+Deno.serve(async (req) => {
+  const url = new URL(req.url);
+  // Clique no botão do e-mail ou no link do WhatsApp: marca e leva ao portal (link assinado, sem dado pessoal).
+  if (url.searchParams.has("c") && req.method === "GET") {
+    const id = await envioDoToken(url.searchParams.get("c"));
+    if (id) { try { await marcar(id, "clicado_em"); await marcar(id, "aberto_em"); } catch { /* não segura o cliente */ } }
+    return new Response(null, { status: 302, headers: { Location: PORTAL || "/", "Cache-Control": "no-store" } });
+  }
+  // Pixel de abertura do e-mail.
+  if (url.searchParams.has("a") && req.method === "GET") {
+    const id = await envioDoToken(url.searchParams.get("a"));
+    if (id) { try { await marcar(id, "aberto_em"); } catch { /* sem efeito */ } }
+    return new Response(PIXEL, { status: 200, headers: { "Content-Type": "image/gif", "Cache-Control": "no-store, max-age=0" } });
+  }
+  // Webhook do Resend (entregue, devolvido, spam).
+  if (url.searchParams.get("resend") === "1") {
+    if (req.method !== "POST") return new Response(null, { status: 405 });
+    const corpo = await req.text();
+    if (corpo.length > 100_000 || !(await webhookResendValido(req, corpo))) return new Response(null, { status: 401 });
+    try { await eventoResend(JSON.parse(corpo)); } catch (e) { console.warn("whatsapp-g360 webhook", String((e as Error)?.message ?? "").slice(0, 100)); return new Response(null, { status: 500 }); }
+    return new Response(null, { status: 204 });
+  }
+  // Descadastro de um clique (List-Unsubscribe do provedor de e-mail): sem navegador do portal.
+  const sairParam = url.searchParams.get("sair");
+  if (sairParam !== null) {
+    const txt = (t: string, st = 200) => new Response(t, { status: st, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+    // Só POST (RFC 8058): antivírus e prévias de link fazem GET e não podem descadastrar ninguém.
+    if (req.method !== "POST") return txt("Para sair da lista, use o link \"Não quero mais receber\" do e-mail.");
+    try { return txt((await sairPorToken(sairParam)) ? "Pronto: você não recebe mais estes e-mails." : "Link inválido."); }
+    catch { return txt("Tente de novo em instantes.", 503); }
+  }
+  // Rodada agendada (sem navegador): só com a chave da agenda.
+  const agenda = req.headers.get("X-Agenda-Chave") ?? "";
+  if (agenda) {
+    if (req.method !== "POST") return new Response(null, { status: 403 });
+    let ok = CHAVE_AGENDA.length >= 20 && agenda === CHAVE_AGENDA;
+    if (!ok) { const { data } = await admin.rpc("remarketing_agenda_confere", { p_chave: agenda }); ok = data === true; }
+    if (!ok) return new Response(null, { status: 403 });
+    try {
+      // Tudo desligado no painel: a agenda não faz nada (nem simulação).
+      const cfg = await lerConfig();
+      if (!cfg.envio_ligado && !cfg.email_ligado) return Response.json({ dados: { modo: "desligado" } });
+      return Response.json({ dados: await rodar(false) });
+    }
+    catch (e) { console.warn("whatsapp-g360 agenda", String((e as Error)?.message ?? "").slice(0, 120)); return Response.json({ mensagem: "Falhou." }, { status: 500 }); }
+  }
+
+  const origem = req.headers.get("Origin") ?? "";
+  if (!ORIGENS.has(origem)) return new Response(null, { status: 403 });
+  const h = new Headers({ "Access-Control-Allow-Origin": origem, Vary: "Origin", "Content-Type": "application/json", "Cache-Control": "no-store" });
+  if (req.method === "OPTIONS") {
+    h.set("Access-Control-Allow-Headers", "Content-Type"); h.set("Access-Control-Allow-Methods", "POST, OPTIONS"); h.set("Access-Control-Max-Age", "600");
+    return new Response(null, { status: 204, headers: h });
+  }
+  const json = (s: number, b: unknown) => new Response(JSON.stringify(b), { status: s, headers: h });
+  if (req.method !== "POST") return json(405, { mensagem: "Use POST." });
+  let corpo: Record<string, unknown>;
+  try { const t = await req.text(); if (t.length > 20_000) return json(413, { mensagem: "Pedido grande demais." }); corpo = JSON.parse(t); }
+  catch { return json(400, { mensagem: "Pedido inválido." }); }
+
+  try {
+    // Página /sair-emails do portal (link do e-mail): não precisa de login.
+    if (corpo.acao === "sair_email") {
+      return (await sairPorToken(corpo.t)) ? json(200, { mensagem: "Pronto. Você não vai mais receber estes e-mails da Souza Ribeiro." })
+        : json(400, { mensagem: "Este link não é válido. Abra o link direto do e-mail." });
+    }
+    const op = await operador(typeof corpo.token === "string" ? corpo.token : "");
+    if (!op) return json(401, { mensagem: "Sua sessão do painel terminou. Entre novamente." });
+    if (!(await podeRemarketing(op))) return json(403, { mensagem: "Você não tem acesso ao Remarketing. Peça a um gestor para liberar em Permissões." });
+    const d = (corpo.dados ?? {}) as Record<string, unknown>;
+
+    if (corpo.acao === "config_ler") {
+      const cfg = await lerConfig();
+      const { count } = await admin.from("portal_cadastros").select("id", { count: "exact", head: true }).eq("loja", LOJA).eq("aceita_whatsapp", true);
+      const definicoes = Object.fromEntries(Object.entries(DEF).map(([k, v]) => [k, { rotulo: v.rotulo, unidade: v.unidade, min: v.min, max: v.max }]));
+      return json(200, { dados: { ...cfg, definicoes, provedor_pronto: provedorPronto(), email_pronto: emailPronto(), remetente: REMETENTE, agenda_pronta: true, com_aceite: count ?? 0 } });
+    }
+    if (corpo.acao === "config_salvar") {
+      const gatilhos = validarGatilhos(d.gatilhos);
+      if (typeof gatilhos === "string") return json(400, { mensagem: gatilhos });
+      const intervalo = Number(d.intervalo_dias);
+      if (!Number.isInteger(intervalo) || intervalo < 1 || intervalo > 30) return json(400, { mensagem: "O intervalo entre mensagens vai de 1 a 30 dias." });
+      const ligado = d.envio_ligado === true; const emailLigado = d.email_ligado === true;
+      if (ligado && !provedorPronto()) return json(400, { mensagem: "Cadastre a API do parceiro antes de ligar o WhatsApp. Até lá, ele roda em simulação." });
+      if (emailLigado && !emailPronto()) return json(400, { mensagem: "O envio de e-mail (Resend) não está configurado nos segredos." });
+      const { error } = await admin.from("whatsapp_config").upsert({ loja: LOJA, envio_ligado: ligado, email_ligado: emailLigado, intervalo_dias: intervalo, gatilhos, atualizado_em: new Date().toISOString(), atualizado_por: op.nome }, { onConflict: "loja" });
+      if (error) throw error;
+      return json(200, { dados: await lerConfig() });
+    }
+    if (corpo.acao === "rodar") return json(200, { dados: await rodar(d.simular === true) });
+    if (corpo.acao === "resultados") {
+      const dias = [7, 30, 90].includes(Number(d.dias)) ? Number(d.dias) : 30;
+      return json(200, { dados: await resultados(String(corpo.token), dias) });
+    }
+    if (corpo.acao === "manual_contar" || corpo.acao === "manual_teste" || corpo.acao === "manual_enviar") {
+      const camp = lerCampanha(d);
+      if (typeof camp === "string") return json(400, { mensagem: camp });
+      if (corpo.acao !== "manual_contar" && !canalPronto(camp.canal)) return json(400, { mensagem: camp.canal === "email" ? "O envio de e-mail (Resend) não está configurado nos segredos." : "O WhatsApp ainda não está ligado: falta a API do parceiro." });
+      const exemplo: Cand = { gatilho: "manual", ref: "teste", empresa: "Sua empresa", nome: primeiroNome(op.nome) || "Equipe", fone: null, email: null, comprador: null,
+        itens: [{ produto_id: 197, nome: "Produto de exemplo", quantidade: "2", unidade: "FD" }] };
+      if (corpo.acao === "manual_teste") {
+        const para = camp.canal === "email" ? emailValido(d.para) : telefone(d.para);
+        if (!para) return json(400, { mensagem: camp.canal === "email" ? "Digite o e-mail que vai receber o teste." : "Digite o celular com DDD que vai receber o teste." });
+        const r = camp.canal === "email"
+          ? await enviarEmail(para, await destinoEmail(para), `[Teste] ${montarTexto(camp.assunto, exemplo)}`.slice(0, 150), montarTexto(camp.corpo, exemplo), null, camp.corpo.includes("{itens}") ? exemplo.itens : [])
+          : await enviarParceiro(para, camp.modelo, montarTexto(camp.corpo, exemplo), exemplo);
+        return r.ok ? json(200, { mensagem: "Teste enviado. Confira a caixa de entrada (e o spam)." }) : json(502, { mensagem: r.detalhe });
+      }
+      const id = String(d.campanha ?? "");
+      if (!/^[a-z0-9-]{8,40}$/.test(id)) return json(400, { mensagem: "Campanha inválida. Recarregue a página." });
+      const { data: feitos } = await admin.from("whatsapp_envios").select("destinatario").eq("loja", LOJA).eq("gatilho", "manual").like("ref", `man:${id}:%`).eq("modo", "enviado").limit(5000);
+      const jaFoi = new Set((feitos ?? []).map((x) => x.destinatario));
+      const lista = (await destinatariosManual(camp.canal, camp.publico, camp.cidade)).filter((x) => !jaFoi.has(x.dest));
+      if (corpo.acao === "manual_contar") return json(200, { dados: { total: lista.length, ja_enviados: jaFoi.size, lote: MAX_MANUAL, pronto: canalPronto(camp.canal) } });
+      if (d.confirmar !== true) return json(400, { mensagem: "Confirme o envio." });
+      if (!lista.length) return json(400, { mensagem: jaFoi.size ? "Todos desse público já receberam esta mensagem." : "Ninguém para receber com esse público." });
+      const res = { enviados: 0, erros: 0, restantes: Math.max(0, lista.length - MAX_MANUAL) };
+      for (const { c, contato, dest } of lista.slice(0, MAX_MANUAL)) {
+        const envio = await registrarEnvio({
+          loja: LOJA, canal: camp.canal, gatilho: "manual", ref: `man:${id}:${dest.slice(0, 16)}:${Date.now().toString(36)}`, empresa: c.empresa || null, destinatario: dest,
+          comprador_codigo: c.comprador, modo: "enviado", detalhe: "Enviando…",
+          telefone_final: camp.canal === "whatsapp" ? contato.slice(-4) : null, email_mascara: camp.canal === "email" ? mascarar(contato) : null,
+        });
+        if (envio === null) continue;
+        const r = camp.canal === "email"
+          ? await enviarEmail(contato, dest, montarTexto(camp.assunto, c).slice(0, 150), montarTexto(camp.corpo, c), envio)
+          : await enviarParceiro(contato, camp.modelo, montarTexto(camp.corpo, c, `${URL_FUNCAO}?c=${await tokenEnvio(envio)}`), c);
+        await admin.from("whatsapp_envios").update({ modo: r.ok ? "enviado" : "erro", detalhe: `${r.detalhe} Envio manual de ${op.nome}.`.slice(0, 300), provedor_id: (r as { provedor_id?: string }).provedor_id ?? null }).eq("id", envio);
+        if (r.ok) res.enviados++; else res.erros++;
+        if (camp.canal === "email") await esperar(RITMO_EMAIL_MS);
+      }
+      res.restantes = Math.max(0, lista.length - res.enviados - res.erros);
+      return json(200, { dados: res });
+    }
+    if (corpo.acao === "envios_listar") {
+      const { data, error } = await admin.from("whatsapp_envios").select("id, canal, gatilho, empresa, telefone_final, email_mascara, modo, detalhe, criado_em").eq("loja", LOJA).order("criado_em", { ascending: false }).limit(100);
+      if (error) throw error;
+      return json(200, { dados: data ?? [] });
+    }
+    if (corpo.acao === "saida_adicionar") {
+      const contato = texto(d.contato ?? d.telefone, 160);
+      const email = contato.includes("@") ? emailValido(contato) : null; const fone = email ? null : telefone(contato);
+      if (!email && !fone) return json(400, { mensagem: "Digite o celular com DDD ou o e-mail." });
+      const linha = email
+        ? { loja: LOJA, canal: "email", destinatario: await destinoEmail(email), email_mascara: mascarar(email), telefone_final: null }
+        : { loja: LOJA, canal: "whatsapp", destinatario: await destino(fone!), telefone_final: fone!.slice(-4), email_mascara: null };
+      const { error } = await admin.from("whatsapp_saidas").upsert({ ...linha, motivo: texto(d.motivo, 120) || `Incluído por ${op.nome}` }, { onConflict: "loja,destinatario" });
+      if (error) throw error;
+      return json(200, { ok: true });
+    }
+    if (corpo.acao === "saidas_listar") {
+      const { data, error } = await admin.from("whatsapp_saidas").select("canal, telefone_final, email_mascara, motivo, criado_em").eq("loja", LOJA).order("criado_em", { ascending: false }).limit(200);
+      if (error) throw error;
+      return json(200, { dados: data ?? [] });
+    }
+    return json(400, { mensagem: "Ação desconhecida." });
+  } catch (e) {
+    console.warn("whatsapp-g360", String((e as Error)?.message ?? "").slice(0, 120));
+    return json(503, { mensagem: "Não foi possível concluir agora. Tente de novo em instantes." });
+  }
+});
