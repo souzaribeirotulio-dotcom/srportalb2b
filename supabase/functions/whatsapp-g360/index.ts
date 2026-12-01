@@ -9,7 +9,13 @@
    Ribeiro), não está na lista de saída e não recebeu nada nos últimos N dias (intervalo do painel).
 
    Cada gatilho escolhe os canais (WhatsApp, e-mail ou os dois).
-   WhatsApp de verdade: segredos WHATSAPP_ENDPOINT e WHATSAPP_CHAVE (API do parceiro) + "WhatsApp ligado".
+   WhatsApp de verdade: API da Zaper (go.zaper.app). Segredo WHATSAPP_CHAVE = API Key da CONEXÃO do WhatsApp
+   (Zaper → Conexões → a conexão da API Oficial → API Key) + "WhatsApp ligado". WHATSAPP_ENDPOINT é opcional
+   (padrão https://go.zaper.app). Fora da janela de 24 horas o WhatsApp só aceita MODELO aprovado pela Meta:
+   POST /api/v1/send-template, com as variáveis do corpo {{1}} = primeiro nome, {{2}} = link do portal
+   (com a contagem de cliques), {{3}} = empresa. Sem modelo, só o teste (POST /api/v1/send-message, texto livre,
+   que a Meta só entrega a quem falou com a Souza Ribeiro nas últimas 24 horas).
+   - modelos_listar → modelos aprovados (GET /api/v1/templates), para escolher no painel.
    E-mail de verdade: os mesmos segredos do Resend da ponte (EMAIL_ENDPOINT, EMAIL_CHAVE) + "E-mail ligado";
    remetente em REMARKETING_REMETENTE (padrão "Souza Ribeiro <ofertas@souzaribeiro.net>").
    Fora disso, o canal roda em MODO SIMULAÇÃO: escolhe quem receberia e registra (modo "simulado").
@@ -56,10 +62,10 @@ const admin = createClient(obrigatoria("SUPABASE_URL"), chaveAdmin, {
 const PORTAL = [...ORIGENS].find((o) => o.startsWith("https://")) ?? "";
 
 const segredo = (n: string) => { const v = Deno.env.get(n)?.trim() ?? ""; return v === "<preencha>" ? "" : v; };
-const ENDPOINT = segredo("WHATSAPP_ENDPOINT");
+const ZAPER = (segredo("WHATSAPP_ENDPOINT") || "https://go.zaper.app").replace(/\/(api\/v1\/?.*)?$/, "").replace(/\/$/, "");
 const CHAVE_WPP = segredo("WHATSAPP_CHAVE");
 const CHAVE_AGENDA = segredo("WHATSAPP_AGENDA_CHAVE");
-const provedorPronto = () => /^https:\/\/[^\s]+$/.test(ENDPOINT) && CHAVE_WPP.length >= 10;
+const provedorPronto = () => /^https:\/\/[^\s/]+$/.test(ZAPER) && CHAVE_WPP.length >= 10;
 const EMAIL_ENDPOINT = segredo("EMAIL_ENDPOINT");
 const EMAIL_CHAVE = segredo("EMAIL_CHAVE");
 const REMETENTE = segredo("REMARKETING_REMETENTE") || "Souza Ribeiro <ofertas@souzaribeiro.net>";
@@ -314,19 +320,63 @@ async function fotosVitrine(ids: number[]): Promise<Map<number, string>> {
 }
 const escHtml = (t: string) => t.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] as string);
 
-/** API do parceiro. Formato provisório (genérico): ajustar à documentação do parceiro antes de ligar o envio. */
-async function enviarParceiro(fone: string, modelo: string, mensagem: string, c: Cand): Promise<{ ok: boolean; detalhe: string }> {
+/* ---------- WhatsApp pela Zaper ---------- */
+type Modelo = { name: string; language: string; body: string; params: number; header_params: number; category: string };
+let modelosCache: { ate: number; lista: Modelo[] } | null = null;
+/** Modelos aprovados pela Meta na conexão (guardados por 10 minutos). */
+async function modelosZaper(forcar = false): Promise<Modelo[]> {
+  if (!forcar && modelosCache && modelosCache.ate > Date.now()) return modelosCache.lista;
+  const r = await fetch(`${ZAPER}/api/v1/templates${forcar ? "?refresh=1" : ""}`, { headers: { Authorization: `Bearer ${CHAVE_WPP}`, Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(15_000) });
+  const j = await r.json().catch(() => null) as Record<string, unknown> | null;
+  if (!r.ok || j?.success !== true) throw new Error(r.status === 401 ? "A chave do WhatsApp (Zaper) foi recusada. Confira o segredo WHATSAPP_CHAVE." : `A Zaper não devolveu os modelos (${r.status}).`);
+  const lista = (Array.isArray(j.templates) ? j.templates : []).map((t: Record<string, unknown>) => ({
+    name: texto(t.name, 80), language: texto(t.language, 10) || "pt_BR", body: texto(t.body, 1024), category: texto(t.category, 20),
+    params: Math.max(0, Number(t.params) || 0), header_params: Math.max(0, Number(t.header_params) || 0),
+  })).filter((t: Modelo) => /^[a-z0-9_]{1,80}$/.test(t.name));
+  modelosCache = { ate: Date.now() + 10 * 60_000, lista };
+  return lista;
+}
+const detalheZaper = (st: number, j: Record<string, unknown> | null) => {
+  const cod = typeof j?.code === "string" && /^[A-Z_]{2,40}$/.test(j.code) ? ` ${j.code}` : "";
+  const msg = typeof j?.error === "string" ? `: ${j.error.slice(0, 120)}` : "";
+  return `Zaper recusou (${st}${cod})${msg}`.slice(0, 250);
+};
+/** Envia pela Zaper: com modelo, o modelo aprovado (vale fora das 24 horas); sem modelo, texto livre (só teste).
+ *  {{1}} = primeiro nome, {{2}} = link do portal, {{3}} = empresa (só as que o modelo tiver). */
+async function enviarParceiro(fone: string, modelo: string, mensagem: string, c: Cand, link = PORTAL, envio: number | null = null): Promise<{ ok: boolean; detalhe: string; provedor_id?: string }> {
   try {
-    const r = await fetch(ENDPOINT, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${CHAVE_WPP}` },
-      body: JSON.stringify({ telefone: fone, modelo: modelo || null, variaveis: [c.nome, PORTAL], texto: mensagem }),
-      redirect: "error", signal: AbortSignal.timeout(15_000),
-    });
-    await r.body?.cancel();
-    return { ok: r.ok, detalhe: r.ok ? "Enviado ao parceiro." : `Parceiro recusou (${r.status}).` };
+    let corpo: Record<string, unknown>; let caminho: string;
+    if (modelo) {
+      const m = (await modelosZaper()).find((x) => x.name === modelo) ?? (await modelosZaper(true)).find((x) => x.name === modelo);
+      if (!m) return { ok: false, detalhe: `O modelo "${modelo}" não está aprovado na Zaper/Meta.` };
+      if (m.header_params > 0) return { ok: false, detalhe: `O modelo "${modelo}" tem variável no cabeçalho, que o portal não preenche. Use um modelo com variáveis só no texto.` };
+      const valores = [c.nome || "tudo bem", link || PORTAL, c.empresa || "sua empresa"];
+      if (m.params > valores.length) return { ok: false, detalhe: `O modelo "${modelo}" tem ${m.params} variáveis; o portal preenche até 3 ({{1}} nome, {{2}} link, {{3}} empresa).` };
+      const parametros = valores.slice(0, m.params).map((v) => ({ type: "text", text: v }));
+      caminho = "/api/v1/send-template";
+      corpo = { to: fone, template: { name: m.name, language: { code: m.language }, components: parametros.length ? [{ type: "body", parameters: parametros }] : [] } };
+    } else {
+      caminho = "/api/v1/send-message";
+      corpo = { to: fone, text: mensagem };
+    }
+    const chave = envio ? `rmkt-${LOJA}-${envio}` : `rmkt-teste-${crypto.randomUUID()}`;
+    for (let tentativa = 0; tentativa < 2; tentativa++) {
+      const r = await fetch(`${ZAPER}${caminho}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: `Bearer ${CHAVE_WPP}`, "Idempotency-Key": chave },
+        body: JSON.stringify(corpo), redirect: "error", signal: AbortSignal.timeout(20_000),
+      });
+      const j = await r.json().catch(() => null) as Record<string, unknown> | null;
+      if (r.status === 429 && tentativa === 0) { await esperar(Math.min(10, Math.max(1, Number(r.headers.get("Retry-After") ?? j?.retry_after ?? 2))) * 1000); continue; }
+      if (r.ok && j?.success === true) {
+        const id = typeof j.message_id === "string" && j.message_id.length <= 80 ? j.message_id : undefined;
+        return { ok: true, detalhe: modelo ? `Enviado pela Zaper (modelo ${modelo}).` : "Enviado pela Zaper (texto livre).", provedor_id: id };
+      }
+      return { ok: false, detalhe: detalheZaper(r.status, j) };
+    }
+    return { ok: false, detalhe: "Zaper: limite de envios. Tente de novo em instantes." };
   } catch (e) {
-    return { ok: false, detalhe: `Sem resposta do parceiro (${(e as Error)?.name ?? "erro"}).` };
+    return { ok: false, detalhe: `Sem resposta da Zaper (${(e as Error)?.name ?? "erro"}).` };
   }
 }
 
@@ -417,7 +467,7 @@ async function rodar(forcarSimulacao: boolean) {
         const portal = `${URL_FUNCAO}?c=${await tokenEnvio(id)}`;
         const r = canal === "email"
           ? await enviarEmail(contato, dest, montarTexto(g.assunto, c).slice(0, 150), montarTexto(g.email_texto, c), id, c.itens ?? [])
-          : await enviarParceiro(contato, g.modelo, montarTexto(g.texto, c, portal), c);
+          : await enviarParceiro(contato, g.modelo, montarTexto(g.texto, c, portal), c, portal, id);
         modo = r.ok ? "enviado" : "erro";
         await admin.from("whatsapp_envios").update({ modo, detalhe: r.detalhe, provedor_id: (r as { provedor_id?: string }).provedor_id ?? null }).eq("id", id);
       }
@@ -643,13 +693,28 @@ Deno.serve(async (req) => {
       const intervalo = Number(d.intervalo_dias);
       if (!Number.isInteger(intervalo) || intervalo < 1 || intervalo > 30) return json(400, { mensagem: "O intervalo entre mensagens vai de 1 a 30 dias." });
       const ligado = d.envio_ligado === true; const emailLigado = d.email_ligado === true;
-      if (ligado && !provedorPronto()) return json(400, { mensagem: "Cadastre a API do parceiro antes de ligar o WhatsApp. Até lá, ele roda em simulação." });
+      if (ligado && !provedorPronto()) return json(400, { mensagem: "Cadastre a chave da Zaper (segredo WHATSAPP_CHAVE) antes de ligar o WhatsApp. Até lá, ele roda em simulação." });
+      // WhatsApp de verdade: cada gatilho ligado com WhatsApp precisa de um modelo aprovado (fora das 24 horas a Meta só aceita modelo).
+      if (ligado) {
+        const semModelo = Object.entries(gatilhos).find(([, g]) => g.ativo && g.canais.whatsapp && !g.modelo);
+        if (semModelo) return json(400, { mensagem: `${DEF[semModelo[0]].rotulo}: escolha o modelo aprovado do WhatsApp (a Meta não entrega texto livre para quem não falou com vocês nas últimas 24 horas).` });
+        try {
+          const nomes = new Set((await modelosZaper(true)).map((m) => m.name));
+          const errado = Object.entries(gatilhos).find(([, g]) => g.ativo && g.canais.whatsapp && !nomes.has(g.modelo));
+          if (errado) return json(400, { mensagem: `${DEF[errado[0]].rotulo}: o modelo "${errado[1].modelo}" não está aprovado na Zaper.` });
+        } catch (e) { return json(400, { mensagem: (e as Error).message }); }
+      }
       if (emailLigado && !emailPronto()) return json(400, { mensagem: "O envio de e-mail (Resend) não está configurado nos segredos." });
       const { error } = await admin.from("whatsapp_config").upsert({ loja: LOJA, envio_ligado: ligado, email_ligado: emailLigado, intervalo_dias: intervalo, gatilhos, atualizado_em: new Date().toISOString(), atualizado_por: op.nome }, { onConflict: "loja" });
       if (error) throw error;
       return json(200, { dados: await lerConfig() });
     }
     if (corpo.acao === "rodar") return json(200, { dados: await rodar(d.simular === true) });
+    if (corpo.acao === "modelos_listar") {
+      if (!provedorPronto()) return json(200, { dados: { pronto: false, modelos: [] } });
+      try { return json(200, { dados: { pronto: true, modelos: await modelosZaper(d.atualizar === true) } }); }
+      catch (e) { return json(502, { mensagem: (e as Error).message }); }
+    }
     if (corpo.acao === "resultados") {
       const dias = [7, 30, 90].includes(Number(d.dias)) ? Number(d.dias) : 30;
       return json(200, { dados: await resultados(String(corpo.token), dias) });
@@ -657,7 +722,8 @@ Deno.serve(async (req) => {
     if (corpo.acao === "manual_contar" || corpo.acao === "manual_teste" || corpo.acao === "manual_enviar") {
       const camp = lerCampanha(d);
       if (typeof camp === "string") return json(400, { mensagem: camp });
-      if (corpo.acao !== "manual_contar" && !canalPronto(camp.canal)) return json(400, { mensagem: camp.canal === "email" ? "O envio de e-mail (Resend) não está configurado nos segredos." : "O WhatsApp ainda não está ligado: falta a API do parceiro." });
+      if (corpo.acao !== "manual_contar" && !canalPronto(camp.canal)) return json(400, { mensagem: camp.canal === "email" ? "O envio de e-mail (Resend) não está configurado nos segredos." : "O WhatsApp ainda não está ligado: falta a chave da Zaper (segredo WHATSAPP_CHAVE)." });
+      if (corpo.acao === "manual_enviar" && camp.canal === "whatsapp" && !camp.modelo) return json(400, { mensagem: "Para mandar para várias pessoas pelo WhatsApp, escolha um modelo aprovado pela Meta. Sem modelo, só o teste." });
       const exemplo: Cand = { gatilho: "manual", ref: "teste", empresa: "Sua empresa", nome: primeiroNome(op.nome) || "Equipe", fone: null, email: null, comprador: null,
         itens: [{ produto_id: 197, nome: "Produto de exemplo", quantidade: "2", unidade: "FD" }] };
       if (corpo.acao === "manual_teste") {
@@ -686,7 +752,7 @@ Deno.serve(async (req) => {
         if (envio === null) continue;
         const r = camp.canal === "email"
           ? await enviarEmail(contato, dest, montarTexto(camp.assunto, c).slice(0, 150), montarTexto(camp.corpo, c), envio)
-          : await enviarParceiro(contato, camp.modelo, montarTexto(camp.corpo, c, `${URL_FUNCAO}?c=${await tokenEnvio(envio)}`), c);
+          : await (async () => { const lk = `${URL_FUNCAO}?c=${await tokenEnvio(envio)}`; return enviarParceiro(contato, camp.modelo, montarTexto(camp.corpo, c, lk), c, lk, envio); })();
         await admin.from("whatsapp_envios").update({ modo: r.ok ? "enviado" : "erro", detalhe: `${r.detalhe} Envio manual de ${op.nome}.`.slice(0, 300), provedor_id: (r as { provedor_id?: string }).provedor_id ?? null }).eq("id", envio);
         if (r.ok) res.enviados++; else res.erros++;
         if (camp.canal === "email") await esperar(RITMO_EMAIL_MS);

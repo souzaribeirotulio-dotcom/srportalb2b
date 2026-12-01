@@ -604,6 +604,8 @@ class Sim:
                         envios.insert(0, {'id': len(envios) + 1, 'canal': 'email', 'gatilho': 'cadastro_sem_senha', 'empresa': c.get('razao_social'), 'telefone_final': None, 'email_mascara': c['email'][:2] + '***@' + c['email'].split('@')[1], 'modo': 'enviado' if real else 'simulado', 'detalhe': '', 'criado_em': '2026-11-26T12:00:00Z'})
                         n['enviados' if real else 'simulados'] += 1
                 return res(200, {'dados': {'modo': 'simulacao', 'candidatos': len(alvo), 'enviados': n['enviados'], 'simulados': n['simulados'], 'erros': 0, 'pulados': 0}})
+            if ac == 'manual_enviar' and d.get('canal') == 'whatsapp' and not str(d.get('modelo') or '').strip():
+                return res(400, {'mensagem': 'Para mandar para várias pessoas pelo WhatsApp, escolha um modelo aprovado pela Meta. Sem modelo, só o teste.'})
             if ac in ('manual_contar', 'manual_teste', 'manual_enviar'):
                 canal = d.get('canal')
                 if canal not in ('email', 'whatsapp'): return res(400, {'mensagem': 'Escolha o canal: e-mail ou WhatsApp.'})
@@ -622,6 +624,10 @@ class Sim:
                     camp.add(c['id'])
                     envios.insert(0, {'id': len(envios) + 1, 'canal': canal, 'gatilho': 'manual', 'empresa': c.get('razao_social'), 'telefone_final': None, 'email_mascara': (c.get('email') or 'x@x')[:2] + '***@' + (c.get('email') or 'x@x').split('@')[1], 'modo': 'enviado', 'detalhe': '', 'criado_em': '2026-11-26T12:00:00Z'})
                 return res(200, {'dados': {'enviados': min(len(alvo), 100), 'erros': 0, 'restantes': max(0, len(alvo) - 100)}})
+            if ac == 'modelos_listar':
+                return res(200, {'dados': {'pronto': getattr(self, 'wpp_provedor', False), 'modelos': getattr(self, 'wpp_modelos', [])}})
+            if ac == 'manual_enviar' and d.get('canal') == 'whatsapp' and not str(d.get('modelo') or '').strip():
+                return res(400, {'mensagem': 'Para mandar para várias pessoas pelo WhatsApp, escolha um modelo aprovado pela Meta. Sem modelo, só o teste.'})
             if ac == 'envios_listar': return res(200, {'dados': envios})
             if ac == 'resultados':
                 self.__dict__.setdefault('wpp_resultados_pedidos', []).append(corpo.get('dados', {}).get('dias'))

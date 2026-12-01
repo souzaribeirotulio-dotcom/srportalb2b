@@ -1,7 +1,7 @@
 /* Painel: aba Remarketing (WhatsApp e e-mail).
    Liga e desliga cada gatilho, escolhe os canais, ajusta prazo e textos, roda agora (simulação ou envio)
    e mostra os últimos envios. Cada canal só envia de verdade quando está pronto e ligado:
-   WhatsApp com a API do parceiro nos segredos; e-mail com o Resend (o mesmo dos e-mails de senha).
+   WhatsApp pela Zaper (chave da conexão no segredo WHATSAPP_CHAVE, modelos aprovados pela Meta); e-mail com o Resend (o mesmo dos e-mails de senha).
    Fora disso, o canal fica em simulação: o painel mostra quem receberia, mas nada sai. */
 import { chamarWhatsapp } from '../api/whatsapp.js';
 import { esc, toast } from './comum.js';
@@ -20,6 +20,7 @@ let rascunho = null;
 export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
   let cfg = null; let envios = null; let saidas = null; let erro = ''; let ultimaRodada = null;
   let res = null; let resDias = 30; let resErro = '';
+  let modelos = null; let modelosErro = ''; // modelos do WhatsApp aprovados pela Meta (Zaper)
   // Envio manual: o rascunho fica no módulo, para não se perder quando a aba é desenhada de novo.
   if (!rascunho) rascunho = { canal: 'email', publico: 'todos', cidade: '', assunto: '', texto: '', modelo: '', para: '', id: novaCampanha(), total: null, msg: '', msgErro: false, confirmando: false };
   const manual = rascunho;
@@ -33,6 +34,26 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
     } catch (e) { erro = e.message; }
     pintar();
     carregarResultados();
+    carregarModelos();
+  };
+  const carregarModelos = async () => {
+    if (!cfg?.provedor_pronto) return;
+    try { modelos = (await chamar('modelos_listar')).dados?.modelos || []; modelosErro = ''; } catch (e) { modelos = []; modelosErro = e.message; }
+    // Só a lista de sugestões e as dicas: redesenhar tudo apagaria o que está sendo digitado.
+    const dl = alvo.querySelector('#wpModelos'); if (dl) dl.innerHTML = opcoesModelos();
+    alvo.querySelectorAll('[data-dica-modelo]').forEach((el) => { el.innerHTML = dicaModelo(el.dataset.dicaModelo === 'manual' ? manual.modelo : el.closest('[data-g]')?.querySelector('[data-modelo]')?.value || ''); });
+  };
+  const opcoesModelos = () => (modelos || []).map((m) => `<option value="${esc(m.name)}">${esc(m.body.slice(0, 80))}</option>`).join('');
+  /** Texto do modelo escolhido, com o que o portal põe em cada variável. */
+  const dicaModelo = (nome) => {
+    if (!cfg?.provedor_pronto) return '';
+    if (modelosErro) return `<span class="okmsg bad">${esc(modelosErro)}</span>`;
+    if (!modelos) return 'Carregando os modelos aprovados…';
+    if (!nome) return modelos.length ? `${modelos.length} modelo${modelos.length === 1 ? '' : 's'} aprovado${modelos.length === 1 ? '' : 's'}: toque no campo para escolher. No modelo, {{1}} vira o primeiro nome, {{2}} o link do portal e {{3}} a empresa.` : 'Nenhum modelo aprovado na Zaper ainda. Crie e aprove o modelo na Zaper (Templates) e volte aqui.';
+    const m = modelos.find((x) => x.name === nome);
+    if (!m) return `<span class="okmsg bad">O modelo "${esc(nome)}" não está aprovado na Zaper.</span>`;
+    const txt = m.body.replace(/\{\{1\}\}/g, '[nome]').replace(/\{\{2\}\}/g, '[link do portal]').replace(/\{\{3\}\}/g, '[empresa]');
+    return `<b>Vai assim:</b> ${esc(txt)}${m.params > 3 || m.header_params ? ' <span class="okmsg bad">Este modelo tem variáveis que o portal não preenche.</span>' : ''}`;
   };
   const carregarResultados = async () => {
     try { res = (await chamar('resultados', { dias: resDias })).dados; resErro = ''; } catch (e) { resErro = e.message; }
@@ -75,7 +96,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
       </div>
       <div class="wpp-bloco" data-bloco="whatsapp" ${cx.whatsapp ? '' : 'hidden'}>
         <div class="fgrid">
-          <div><label>Nome do modelo aprovado na Meta</label><input class="inp" data-modelo maxlength="80" value="${esc(g.modelo || '')}" placeholder="ex.: acesso_pronto" spellcheck="false" autocapitalize="off"></div>
+          <div><label>Nome do modelo aprovado na Meta</label><input class="inp" data-modelo list="wpModelos" maxlength="80" value="${esc(g.modelo || '')}" placeholder="ex.: acesso_pronto" spellcheck="false" autocapitalize="off"><small class="hint" data-dica-modelo="g" style="display:block;margin-top:4px">${dicaModelo(g.modelo || '')}</small></div>
           <div class="full"><label>Mensagem do WhatsApp</label><textarea class="inp" data-texto rows="3" maxlength="700">${esc(g.texto)}</textarea></div>
         </div>
       </div>
@@ -97,7 +118,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
       <div class="wpp-topo ${realW || realE ? 'real' : 'sim'}">
         <b>📣 Remarketing</b>
         <ul class="wpp-sit">
-          ${situacao(cfg.provedor_pronto, cfg.envio_ligado, 'WhatsApp', 'falta cadastrar a API do parceiro')}
+          ${situacao(cfg.provedor_pronto, cfg.envio_ligado, 'WhatsApp', 'falta a chave da Zaper (segredo WHATSAPP_CHAVE)')}
           ${situacao(cfg.email_pronto, cfg.email_ligado, 'E-mail', 'o Resend não está configurado nos segredos')}
         </ul>
         <small>${cfg.com_aceite} cliente${cfg.com_aceite === 1 ? '' : 's'} cadastrado${cfg.com_aceite === 1 ? '' : 's'} pelo portal entra${cfg.com_aceite === 1 ? '' : 'm'} no remarketing.${cfg.email_pronto ? ` E-mails saem como ${esc(cfg.remetente || '')}.` : ''}</small>
@@ -114,7 +135,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
         <div><label for="wpInt">Intervalo mínimo entre mensagens para a mesma pessoa (em cada canal)</label><div class="row" style="gap:6px;align-items:center"><input class="inp" id="wpInt" type="number" min="1" max="30" value="${Number(cfg.intervalo_dias)}" style="max-width:90px"> <span class="hint" style="margin:0">dias</span></div></div>
         <div style="display:grid;gap:2px;align-content:end">
           <label class="wpp-liga"><input type="checkbox" id="wpLigEmail" ${cfg.email_ligado ? 'checked' : ''} ${cfg.email_pronto ? '' : 'disabled'}> <b>✉️ E-mail ligado</b></label>
-          <label class="wpp-liga"><input type="checkbox" id="wpLig" ${cfg.envio_ligado ? 'checked' : ''} ${cfg.provedor_pronto ? '' : 'disabled'}> <b>💬 WhatsApp ligado</b> ${cfg.provedor_pronto ? '' : '<small class="hint">(depende da API do parceiro)</small>'}</label>
+          <label class="wpp-liga"><input type="checkbox" id="wpLig" ${cfg.envio_ligado ? 'checked' : ''} ${cfg.provedor_pronto ? '' : 'disabled'}> <b>💬 WhatsApp ligado</b> ${cfg.provedor_pronto ? '' : '<small class="hint">(depende da chave da Zaper)</small>'}</label>
         </div>
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px">
@@ -135,7 +156,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
             <option value="pendentes"${manual.publico === 'pendentes' ? ' selected' : ''}>Só os pendentes (ainda não aprovados)</option></select></div>
           <div><label for="wmCid">Cidade (opcional)</label><input class="inp" id="wmCid" maxlength="60" value="${esc(manual.cidade)}" placeholder="Ex.: Uberlândia"></div>
           <div class="full" ${manual.canal === 'email' ? '' : 'hidden'}><label for="wmAss">Assunto</label><input class="inp" id="wmAss" maxlength="120" value="${esc(manual.assunto)}" placeholder="Ex.: {nome}, ofertas da semana na Souza Ribeiro"></div>
-          <div ${manual.canal === 'whatsapp' ? '' : 'hidden'}><label for="wmMod">Nome do modelo aprovado na Meta</label><input class="inp" id="wmMod" maxlength="80" value="${esc(manual.modelo)}" spellcheck="false" autocapitalize="off"></div>
+          <div ${manual.canal === 'whatsapp' ? '' : 'hidden'}><label for="wmMod">Nome do modelo aprovado na Meta</label><input class="inp" id="wmMod" list="wpModelos" maxlength="80" value="${esc(manual.modelo)}" spellcheck="false" autocapitalize="off" placeholder="Obrigatório para mandar a várias pessoas"><small class="hint" data-dica-modelo="manual" style="display:block;margin-top:4px">${dicaModelo(manual.modelo)}</small></div>
           <div class="full"><label for="wmTxt">Mensagem</label><textarea class="inp" id="wmTxt" rows="5" maxlength="2000" placeholder="Use {nome}, {empresa} e {portal}.">${esc(manual.texto)}</textarea></div>
         </div>
         <div class="row" style="gap:6px;flex-wrap:wrap;align-items:flex-end;margin-top:10px">
@@ -216,6 +237,11 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
       const mudouPublico = ['#wmCanal', '#wmPub', '#wmCid'].includes(sel) && manual.total;
       if (mudouPublico) { manual.total = null; manual.confirmando = false; }
       if ((sel === '#wmCanal' && canalAntes !== manual.canal) || mudouPublico) pintar();
+    }));
+    alvo.insertAdjacentHTML('beforeend', `<datalist id="wpModelos">${opcoesModelos()}</datalist>`);
+    // Escolheu ou digitou o modelo: mostra como a mensagem vai sair.
+    alvo.querySelectorAll('[data-modelo], #wmMod').forEach((inp) => inp.addEventListener('input', () => {
+      const dica = inp.parentElement.querySelector('[data-dica-modelo]'); if (dica) dica.innerHTML = dicaModelo(inp.value.trim());
     }));
     // A cada tecla também: se a aba for desenhada de novo, o que foi digitado continua lá.
     ['#wmCid', '#wmAss', '#wmTxt', '#wmMod', '#wmPara'].forEach((sel) => alvo.querySelector(sel).addEventListener('input', lerManual));
