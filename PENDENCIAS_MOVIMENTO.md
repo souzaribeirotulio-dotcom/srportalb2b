@@ -202,3 +202,9 @@ Pedidos e perguntas:
 - **Decisão da Souza Ribeiro (01/12):** ficam congelados só os preços acima da tabela; o painel tira do G360 os do lote iguais ou abaixo da tabela, conferindo a tabela na hora (`POST operadores/produtos/precos`) e tirando com `DELETE .../precos-congelados/{preco}`.
 - **Pedido:** uma opção de preço congelado que valha só para os pedidos dos sistemas externos (portal B2B), sem afetar a venda pelo G360. Por exemplo, um campo de canal no preço congelado.
 - **Pergunta:** o acesso 500110 dado a um vendedor também libera mexer no preço congelado dentro do próprio G360?
+
+## Preço congelado e kit (01/12/2026)
+
+- `POST operadores/clientes/{cliente}/precos-congelados` com um produto kit (ex.: KIT3DULTRA) responde 422 `DADOS_INVALIDOS` "Use um produto que não seja kit e uma unidade disponível para venda." (`request_id` 1a3db8c090b8dcb5).
+- **Pergunta 1:** o preço do kit no catálogo, na revisão e no pedido usa o preço congelado das peças do cliente (soma das peças)? Ex.: cliente com a base e a tampa congeladas a R$ 79,99 cada: o kit sai por R$ 159,98?
+- **Pergunta 2:** dá para aceitar preço congelado direto no kit?
