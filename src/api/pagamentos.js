@@ -37,6 +37,9 @@ export function esquecerPagamentoDisponivel() { cfg = null; }
 
 export const criarPagamento = (token, corpo) => chamar({ acao: 'criar', token, corpo });
 export const situacaoPagamentos = (token, id) => chamar(id ? { acao: 'situacao', token, id } : { acao: 'situacao', token }).then((r) => r.pagamentos || []);
+/** Meus pedidos: pagamentos dos últimos 7 dias que ainda não viraram pedido (aguardando, vencido, pago sem pedido). */
+export const pagamentosSemPedido = (token) => chamar({ acao: 'situacao', token, todos: true }).then((r) => r.pagamentos || []);
+export const descartarPagamento = (token, id) => chamar({ acao: 'descartar', token, id });
 export const vincularPagamento = (token, id, pedidoId) => chamar({ acao: 'vincular', token, id, pedido_id: Number(pedidoId) });
 export const falhaPagamento = (token, id, codigo, mensagem) => chamar({ acao: 'falha', token, id, codigo: String(codigo || ''), mensagem: String(mensagem || '') });
 

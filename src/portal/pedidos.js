@@ -6,9 +6,11 @@ import { listarPedidos, consultarPedido } from '../api/g360.js';
 import { sessao } from '../estado/sessao.js';
 import { dinheiro, quantidade, dataBr } from '../ui/formato.js';
 import { mostrarMensagemErro } from '../ui/mensagem.js';
-import { $, esc } from './comum.js';
+import { $, esc, toast } from './comum.js';
 import { comprarDeNovo } from './lista.js';
 import { andamentoDosPedidos } from '../api/entregas.js';
+import { pagamentoDisponivel, pagamentosSemPedido, descartarPagamento } from '../api/pagamentos.js';
+import { retomarPagamentoPendente } from './checkout.js';
 
 /* Andamento da entrega (SR Expedição): aparece embaixo de cada pedido quando a expedição já vinculou a NF. */
 const ICONE = { entregue: '✅', retirado: '✅', em_rota: '🚚', nao_entregue: '⚠️', nova_tentativa: '🔁', aguardando_saida: '📦', aguardando_retirada: '📦', nota_emitida: '🧾' };
@@ -45,6 +47,58 @@ const detalhes = new Map();
 
 export function limparPedidosTela() { pagina = 1; detalhes.clear(); }
 
+/* "Pagar agora" que ainda não virou pedido (o pedido só vai ao G360 depois de pago):
+   aparece em cima da lista para a pessoa pagar, conferir ou refazer pelo carrinho. */
+const horaBr = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }).replace(',', ' às'); };
+const soHora = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }); };
+function htmlPagamento(g) {
+  const n = (g.itens || []).length;
+  const resumo = `<div class="m">${esc(horaBr(g.criado_em))} · ${n} ${n === 1 ? 'item' : 'itens'}</div>`;
+  let st; let txt; let bt;
+  if (g.status === 'aguardando' && g.checkout_url) {
+    st = '<span class="st sit-pag-aguardando">Aguardando pagamento</span>';
+    txt = `O pedido é enviado à Souza Ribeiro assim que o pagamento for aprovado. O link vale até as ${esc(soHora(g.expira_em))}.`;
+    bt = '<button type="button" class="btn pri" data-pg="pagar">Pagar agora</button><button type="button" class="tool" data-pg="conferir">Já paguei, conferir</button>';
+  } else if (g.status === 'pago' && !g.pedido_erro) {
+    st = '<span class="st sit-pag-pago">Pago</span>';
+    txt = 'Pagamento aprovado. Falta enviar o pedido à Souza Ribeiro.';
+    bt = '<button type="button" class="btn pri" data-pg="concluir">Enviar o pedido</button>';
+  } else if (g.status === 'pago' || g.status === 'estornado') {
+    st = `<span class="st sit-pag-erro">${g.status === 'estornado' ? 'Pagamento devolvido' : 'Pago, pedido não concluído'}</span>`;
+    txt = g.status === 'estornado' ? 'O valor foi devolvido pelo Mercado Pago. Nenhum pedido foi enviado.' : 'A Souza Ribeiro já foi avisada e vai entrar em contato para enviar o pedido ou devolver o valor.';
+    bt = '';
+  } else {
+    st = '<span class="st sit-pag-erro">Pagamento não concluído</span>';
+    txt = 'O link de pagamento venceu e nenhum pedido foi enviado. Para comprar, refaça pelo carrinho: o preço é conferido de novo.';
+    bt = `${n ? '<button type="button" class="btn pri" data-pg="refazer">Pagar de novo</button>' : ''}<button type="button" class="tool" data-pg="remover">Remover</button>`;
+  }
+  return `<div class="ped ped-pag" data-pag="${esc(g.id)}"><div><b>Pagamento pelo portal</b> ${st}${resumo}<div class="m">${txt}</div>
+    ${bt ? `<div class="act" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px">${bt}</div>` : ''}</div>
+    <div class="v">${esc(dinheiro(g.valor))}</div></div>`;
+}
+async function mostrarPagamentos(ctx, painel) {
+  let lista = [];
+  try {
+    if (!(await pagamentoDisponivel(sessao.token)).disponivel) return;
+    lista = await pagamentosSemPedido(sessao.token);
+  } catch { return; } // sem o servidor de pagamento, Meus pedidos segue como sempre
+  if (!lista.length || !painel.isConnected) return;
+  painel.querySelector('.pags')?.remove();
+  painel.insertAdjacentHTML('afterbegin', `<div class="pags">${lista.map(htmlPagamento).join('')}</div>`);
+  painel.querySelectorAll('.ped-pag [data-pg]').forEach((b) => b.addEventListener('click', async () => {
+    const g = lista.find((x) => String(x.id) === b.closest('.ped-pag').dataset.pag); if (!g) return;
+    const acao = b.dataset.pg;
+    if (acao === 'refazer') { comprarDeNovo(ctx, g.itens.map((i) => ({ produto_id: i.produto_id, quantidade: i.quantidade, unidade_id: i.unidade }))); return; }
+    if (acao === 'remover') {
+      b.disabled = true;
+      try { await descartarPagamento(sessao.token, g.id); b.closest('.ped-pag').remove(); toast('Pagamento removido de Meus pedidos.'); }
+      catch (e) { b.disabled = false; toast(e.message); }
+      return;
+    }
+    retomarPagamentoPendente(ctx, g, acao);
+  }));
+}
+
 const numero = (p) => (p.numero ? `Nº ${esc(p.numero)}` : 'Aguardando aprovação');
 
 export async function desenharPedidos(ctx, abrirId = null) {
@@ -56,6 +110,7 @@ export async function desenharPedidos(ctx, abrirId = null) {
     if (!dados.length) {
       painel.innerHTML = '<div class="empty2">Você ainda não fez pedidos pelo portal.<br><button type="button" class="btn pri" id="pCat" style="margin-top:14px">Ir para o catálogo</button></div>';
       $('pCat').onclick = () => ctx.ir('/catalogo');
+      mostrarPagamentos(ctx, painel);
       return;
     }
     painel.innerHTML = dados.map((p) => `<div class="ped" data-id="${Number(p.id)}"><div><b>${numero(p)}</b> <span class="st sit-${esc(p.situacao)}">${esc(p.situacao_nome)}</span>${p.faturado ? ' <span class="st">Com nota fiscal</span>' : ''}
@@ -66,6 +121,7 @@ export async function desenharPedidos(ctx, abrirId = null) {
           <button type="button" class="tool" id="pAnt" ${pagina <= 1 ? 'disabled' : ''}>‹ Anterior</button><span style="color:var(--tx2);font-size:13px">Página ${pagina} de ${paginas}</span>
           <button type="button" class="tool" id="pProx" ${pagina >= paginas ? 'disabled' : ''}>Próxima ›</button></div></div>` : '');
     mostrarAndamento(painel, dados.map((p) => p.id)); // não espera: aparece quando chegar
+    if (pagina === 1) mostrarPagamentos(ctx, painel);
     $('pAnt')?.addEventListener('click', () => { pagina -= 1; desenharPedidos(ctx); });
     $('pProx')?.addEventListener('click', () => { pagina += 1; desenharPedidos(ctx); });
     painel.querySelectorAll('.ped[data-id] details').forEach((d) => {

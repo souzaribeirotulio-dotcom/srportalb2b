@@ -262,7 +262,7 @@ async function irParaPagamento() {
     if (aba && !aba.closed) {
       aba.location.replace(r.checkout_url);
       ocupado = false;
-      esperarOutraAba({ id: r.id, checkout_url: r.checkout_url, valor: r.valor });
+      esperarOutraAba({ id: r.id, checkout_url: r.checkout_url, valor: r.valor, expira_em: r.expira_em || new Date(Date.now() + 30 * 60_000).toISOString() });
       return;
     }
     alvo.innerHTML = '<div class="rv-aviso">Indo para o Mercado Pago… Depois de pagar, você volta para cá e o pedido é enviado.</div>';
@@ -379,6 +379,7 @@ let retomadaFeita = false;
 const chaveMarca = () => `g360:${String(import.meta.env.VITE_G360_LOJA || '')}:pagamento:${sessao.comprador?.codigo || ''}`;
 function pagamentoAberto() { try { return localStorage.getItem(chaveMarca()) === '1'; } catch { return false; } }
 function marcarPagamentoAberto(sim) { try { if (sim) localStorage.setItem(chaveMarca(), '1'); else localStorage.removeItem(chaveMarca()); } catch { /* sem storage */ } }
+const horaCurta = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }); };
 const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const TIPO_PAG = { bank_transfer: 'Pix', credit_card: 'cartão de crédito', debit_card: 'cartão de débito', account_money: 'saldo do Mercado Pago' };
 
@@ -400,6 +401,14 @@ export async function retomarPagamentos(contexto) {
   if (!id) return; // sem voltar do Mercado Pago, não abre nada
   const p = lista[0]; if (!p) return;
   ctx = contexto;
+  acompanhar(p);
+}
+
+/** Meus pedidos → "Aguardando pagamento": pagar (abre o link de novo), conferir ou concluir o pedido já pago. */
+export function retomarPagamentoPendente(contexto, p, acao) {
+  ctx = contexto;
+  if (acao === 'pagar' && p.checkout_url) { if (abrirEmAbaNova(p.checkout_url)) esperarOutraAba(p); return; }
+  if (p.status === 'pago' && !p.pedido_id && p.corpo && p.chave) { concluirPago(p); return; }
   acompanhar(p);
 }
 
@@ -426,6 +435,7 @@ async function acompanhar(p) {
     await esperar(5000);
   }
   caixaPagamento(`<div class="rv-aviso"><b>Ainda não recebemos a confirmação do pagamento.</b> Se você pagou com Pix, pode levar alguns instantes. Assim que for aprovado, o pedido é enviado: se fechar o portal, ele é enviado na próxima vez que você entrar.</div>
+    <div class="hint">O pagamento fica em Meus pedidos, como Aguardando pagamento, até o link vencer.</div>
     <div class="act">${p.checkout_url ? '<button type="button" class="btn sec" id="pgAbrir">Abrir o pagamento</button>' : ''}<button type="button" class="btn pri" id="pgDeNovo">Conferir de novo</button></div>`);
   $('pgDeNovo').onclick = () => acompanhar(p);
   if ($('pgAbrir')) $('pgAbrir').onclick = () => { if (abrirEmAbaNova(p.checkout_url)) esperarOutraAba(p); };
@@ -490,12 +500,14 @@ function esperarOutraAba(p) {
   window.addEventListener('storage', aoVoltar);
   caixaPagamento(`<div class="rv-aviso"><b>Pague na aba do Mercado Pago que abriu</b> (${esc(dinheiro(p.valor))}). Assim que o pagamento for aprovado, o seu pedido é enviado aqui, sem você precisar fazer mais nada.</div>
     <div class="rv-aviso" id="pgEstado">Aguardando o pagamento…</div>
+    <div class="hint">Pode fechar esta janela: o pagamento fica em Meus pedidos, como Aguardando pagamento, até o link vencer${p.expira_em ? `, às ${esc(horaCurta(p.expira_em))}` : ''}.</div>
     <div class="act"><button type="button" class="btn sec" id="pgAbrir">Abrir o pagamento de novo</button><button type="button" class="btn pri" id="pgDeNovo">Já paguei, conferir</button></div>`);
   $('pgAbrir').onclick = () => abrirEmAbaNova(p.checkout_url);
   const fim = Date.now() + 31 * 60_000;
   let rodando = false;
-  conferir = async () => {
+  conferir = async (manual = false) => {
     if (rodando) return; rodando = true;
+    if (manual === true && $('pgEstado')) $('pgEstado').textContent = 'Conferindo com o Mercado Pago…';
     let atual = null;
     try { atual = (await situacaoPagamentos(sessao.token, p.id))[0]; } catch { atual = null; }
     rodando = false;
@@ -503,7 +515,11 @@ function esperarOutraAba(p) {
     if (atual?.status === 'pago' && !atual.pedido_id && atual.corpo) { parar(); concluirPago(atual); return; }
     if (atual && (atual.pedido_id || atual.status === 'cancelado' || atual.status === 'estornado')) { parar(); acompanhar(atual); return; }
     if (Date.now() > fim) { parar(); $('pgEstado').innerHTML = 'O prazo do pagamento terminou. Nenhum pedido foi enviado: você pode tentar de novo pelo carrinho.'; return; }
+    // "Já paguei" e o Mercado Pago ainda não aprovou: diz isso (antes, o clique parecia não fazer nada).
+    if (manual === true) $('pgEstado').innerHTML = atual
+      ? `<b>Ainda não recebemos a confirmação do pagamento</b> (conferido às ${esc(horaCurta(new Date().toISOString()))}). Se você pagou com Pix, pode levar alguns instantes: esta tela confere sozinha.`
+      : 'Não foi possível conferir agora. Confira a conexão e tente de novo.';
   };
-  $('pgDeNovo').onclick = conferir;
+  $('pgDeNovo').onclick = () => conferir(true);
   (async () => { while ($('pgEstado') && Date.now() < fim + 5000) { await esperar(4000); if (!$('pgEstado')) break; await conferir(); } parar(); })();
 }

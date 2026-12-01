@@ -70,7 +70,7 @@ export async function desenharMinhaLista(ctx) {
     LQ = new Map();
     for (const i of preencherDepois) {
       const p = achados.get(Number(i.produto_id));
-      if (p && podeComprar(p)) { LQ.set(p.id, qtdBr(i.quantidade)); LU.set(p.id, unidadeDoItem(p, i.unidade)); }
+      if (p && podeComprar(p)) { LQ.set(p.id, qtdBr(i.quantidade)); LU.set(p.id, 'unidade_id' in i ? String(i.unidade_id ?? '') : unidadeDoItem(p, i.unidade)); }
     }
     preencherDepois = null;
     toast('Quantidades do pedido preenchidas. Confira e feche o pedido.');

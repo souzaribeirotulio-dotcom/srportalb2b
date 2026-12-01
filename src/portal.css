@@ -70,6 +70,11 @@ body.g360-legado #srBoot { display: none; }
 .ped .st { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 9px; background: var(--limas); color: var(--lima); margin-left: 6px; vertical-align: 2px; }
 .ped .st.sit-cancelado { background: rgba(255, 107, 107, .15); color: #ffb5ac; }
 .ped .st.sit-aguardando_aprovacao, .ped .st.sit-em_analise { background: rgba(255, 196, 0, .12); color: #ffd45c; }
+.ped .st.sit-pag-aguardando { background: rgba(255, 196, 0, .12); color: #ffd45c; }
+.ped .st.sit-pag-pago { background: rgba(178, 224, 74, .15); color: #c9ec7a; }
+.ped .st.sit-pag-erro { background: rgba(255, 107, 107, .15); color: #ffb5ac; }
+.ped-pag { border-color: rgba(255, 196, 0, .35); }
+.ped-pag .act .btn, .ped-pag .act .tool { min-height: 44px; }
 /* Andamento da entrega (SR Expedição) */
 .ped .ent-and { margin-top: 6px; color: var(--tx); line-height: 1.45; }
 .ped .ent-and b { color: var(--lima); font-family: inherit; font-weight: 700; }
