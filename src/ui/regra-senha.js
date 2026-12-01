@@ -7,17 +7,20 @@ import { esc } from './util.js';
 export const SENHA_MIN = 6;
 export const SENHA_MAX = 8;
 export const FORMATO_SENHA = /^[!-~]{6,8}$/;
-export const REGRA_SENHA = 'De 6 a 8 caracteres, sem espaços nem acentos, diferente do seu código de cliente.';
+export const REGRA_SENHA = 'De 6 a 8 letras ou números, sem espaço e sem acento.';
 
-/** HTML da lista. Coloque logo depois do campo "Senha nova". */
-export function htmlRegraSenha(id) {
+/** HTML da lista. Coloque logo depois do campo "Senha nova".
+    comCodigo=false (cadastro novo, link do e-mail): a pessoa não sabe o código de cliente, então o item não aparece. */
+export function htmlRegraSenha(id, { comCodigo = true } = {}) {
   const item = (chave, texto) =>
     `<li class="rs-item" data-r="${chave}" data-st="pend"><span class="rs-ic" aria-hidden="true"></span><span class="rs-tx">${texto}</span></li>`;
   return `<ul class="rs-lista" id="${esc(id)}" aria-label="Regras da senha">
-    ${item('tam', `De ${SENHA_MIN} a ${SENHA_MAX} caracteres <b class="rs-cont">0 de ${SENHA_MAX}</b>`)}
-    ${item('car', 'Só letras sem acento, números e símbolos, sem espaço')}
-    ${item('cod', 'Diferente do seu código de cliente')}
-    ${item('igu', 'As duas senhas iguais')}
+    <li class="rs-tit">A senha precisa ter:</li>
+    ${item('tam', `De ${SENHA_MIN} a ${SENHA_MAX} letras ou números <b class="rs-cont">0 de ${SENHA_MAX}</b>`)}
+    ${item('car', 'Nenhum espaço e nenhum acento (á, ã, ç…)')}
+    ${comCodigo ? item('cod', 'Diferente do seu código de cliente') : ''}
+    ${item('igu', 'A mesma senha nos dois campos')}
+    <li class="rs-ex">Exemplo: <b>sol2026</b> ou <b>Casa#12</b></li>
   </ul>`;
 }
 

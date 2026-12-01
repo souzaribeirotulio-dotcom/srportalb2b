@@ -59,7 +59,7 @@ function corpoRevisao() {
 
 function cabecalho() {
   const c = sessao.comprador || {};
-  return `<h3>Revisar pedido</h3><div class="sub">${esc(c.fantasia || c.nome || '')}${c.documento ? ` · ${esc(c.documento)}` : ''}</div>`;
+  return `<h3>Entrega e pagamento</h3><div class="sub">${esc(c.fantasia || c.nome || '')}${c.documento ? ` · ${esc(c.documento)}` : ''}</div>`;
 }
 
 /** Abre a revisão a partir do carrinho. */

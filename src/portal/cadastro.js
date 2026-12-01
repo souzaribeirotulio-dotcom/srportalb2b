@@ -182,7 +182,7 @@ export function abrirCadastro(ctx, { jaCliente = false } = {}) {
 
     ${comSenha ? `<div class="ksec"><div class="ktit"><span>4</span>Sua senha</div>
       <div class="kc"><label for="kSenha">Crie uma senha</label><input class="inp" id="kSenha" type="password" maxlength="8" autocomplete="new-password" spellcheck="false" autocapitalize="off" aria-describedby="kSenhaRs kSenhaErr"></div>
-      ${htmlRegraSenha('kSenhaRs')}
+      ${htmlRegraSenha('kSenhaRs', { comCodigo: false })}
       <div class="kc"><label for="kSenha2">Repita a senha</label><input class="inp" id="kSenha2" type="password" maxlength="8" autocomplete="new-password" spellcheck="false" autocapitalize="off" aria-describedby="kSenhaErr"><div class="err" id="kSenhaErr" aria-live="polite"></div></div>
       <label class="kchk"><input type="checkbox" id="kMostrar"> Mostrar senha</label>
       ${longa ? '<label class="kchk"><input type="checkbox" id="kCont" checked> Continuar conectado</label><div class="hint">Desmarque em computador compartilhado.</div>' : ''}
@@ -346,7 +346,7 @@ export function abrirCadastro(ctx, { jaCliente = false } = {}) {
     let senha = null;
     if (comSenha) {
       const s1 = $('kSenha').value; const s2 = $('kSenha2').value;
-      const errS = !FORMATO_SENHA.test(s1) ? 'A senha precisa ter de 6 a 8 caracteres, sem espaços nem acentos.' : s1 !== s2 ? 'As duas senhas não são iguais.' : '';
+      const errS = !FORMATO_SENHA.test(s1) ? 'A senha precisa ter de 6 a 8 letras ou números, sem espaço e sem acento.' : s1 !== s2 ? 'As duas senhas não são iguais.' : '';
       $('kSenhaErr').textContent = errS;
       if (errS || !senhaOk()) {
         if (!errS) $('kSenhaErr').textContent = 'Confira a regra da senha.';

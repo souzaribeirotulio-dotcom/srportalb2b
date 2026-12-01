@@ -1010,7 +1010,7 @@ function desenharCarrinho() {
   if (!$('dMin')) $('dEst').insertAdjacentHTML('afterend', '<p class="hint" id="dMin" style="margin:-6px 0 12px"></p>');
   $('dMin').innerHTML = minimo ? `Pedido mínimo: <b>${esc(dinheiro(minimo))}</b> em produtos (sem frete).` : '';
   $('dGo').disabled = !it.length;
-  $('dGo').textContent = 'Revisar pedido';
+  $('dGo').textContent = 'Ir para o pagamento';
   ligarFotos($('dBody'));
 }
 

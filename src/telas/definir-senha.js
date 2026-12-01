@@ -56,7 +56,7 @@ export function telaDefinirSenha({ loja, conteudo, ir }) {
       <label for="g360Senha1">Senha nova</label>
       <input id="g360Senha1" type="password" maxlength="8" autocomplete="new-password" spellcheck="false"
         autocapitalize="off" aria-describedby="g360Regra g360SenhaErro">
-      ${htmlRegraSenha('g360Regra')}
+      ${htmlRegraSenha('g360Regra', { comCodigo: false })}
       <label for="g360Senha2">Repita a senha nova</label>
       <input id="g360Senha2" type="password" maxlength="8" autocomplete="new-password" spellcheck="false"
         autocapitalize="off" aria-describedby="g360SenhaErro">

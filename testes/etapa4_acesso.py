@@ -109,7 +109,7 @@ with sync_playwright() as pw:
     br, pg, reg = abrir(pw, '/definir-senha#token=' + TOKEN)
     checar(pg.evaluate('location.hash') == '' and TOKEN not in pg.evaluate('location.href'), 'token ficou no endereço')
     checar(pg.evaluate("'__srTokenSenha' in window") is False, 'token ficou no window')
-    checar('De 6 a 8 caracteres' in pg.inner_text('#g360Regra') and 'sem espaço' in pg.inner_text('#g360Regra'), 'regra da senha ausente')
+    checar('De 6 a 8 letras ou números' in pg.inner_text('#g360Regra') and 'Nenhum espaço' in pg.inner_text('#g360Regra') and 'código de cliente' not in pg.inner_text('#g360Regra'), 'regra da senha ausente')
     # Regra conferida enquanto digita: contador e marcações
     pg.fill('#g360Senha1', 'ab3')
     checar('3 de 8' in pg.inner_text('#g360Regra .rs-cont') and 'faltam 3' in pg.inner_text('#g360Regra .rs-cont'), 'contador da senha')
