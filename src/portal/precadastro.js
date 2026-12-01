@@ -440,19 +440,24 @@ export function desenharPreCadastro(o) {
     $('lpConf').onclick = async (ev) => {
       ev.currentTarget.disabled = true; st.rodando = true; st.pausar = false;
       pa.hidden = false; pa.disabled = false; pa.textContent = 'Pausar'; pa.onclick = () => { st.pausar = true; pa.disabled = true; pa.textContent = 'Pausando…'; };
-      const tirar = []; let fica = 0; let semTabela = 0; let feitos = 0; let parou = '';
+      const tirar = []; let fica = 0; let semTabela = 0; let feitos = 0; let parou = ''; const naoConferidos = new Set();
       try {
         for (const [c, lista] of porCliente) {
           if (st.pausar) { parou = 'Conferência pausada. Clique em 🧹 de novo para recomeçar.'; break; }
           for (let i = 0; i < lista.length; i += 50) {
             const parte = lista.slice(i, i + 50); const inicio = Date.now();
-            let dados;
-            try { dados = await comEspera(() => consultarPrecosOperador(o.token(), c, parte.map((g) => Number(g.produto_id)))); }
-            catch (e) {
-              if (e instanceof ErroApi && e.status === 401) { o.aoSessaoEncerrada?.(e); return; }
-              if (e instanceof ErroApi && e.status === 404) { semTabela += parte.length; continue; } // cliente fora do recorte ou inativo: fica como está
-              throw e;
+            let dados = null;
+            // Falha num cliente não para a conferência: tenta 3 vezes e, se não der, esse cliente fica como está.
+            for (let t = 0; t < 3 && dados === null; t++) {
+              try { dados = (await comEspera(() => consultarPrecosOperador(o.token(), c, parte.map((g) => Number(g.produto_id))))) || []; }
+              catch (e) {
+                if (e instanceof ErroApi && e.status === 401) { o.aoSessaoEncerrada?.(e); return; }
+                if (e instanceof ErroApi && (e.status === 403 || e.status === 423)) throw e; // sem acesso ou sem licença: para tudo
+                if (e instanceof ErroApi && (e.status === 404 || e.status === 422)) break; // cliente fora do recorte, inativo ou recusado
+                await sleep(3000 * (t + 1));
+              }
             }
+            if (dados === null) { semTabela += parte.length; naoConferidos.add(c); feitos += parte.length; continue; }
             const prods = new Map((dados || []).map((p) => [Number(p.id), p]));
             for (const g of parte) {
               const p = prods.get(Number(g.produto_id));
@@ -474,7 +479,7 @@ export function desenharPreCadastro(o) {
       res.innerHTML = `<ul class="hint" style="margin:10px 0 8px 18px;padding:0">
           <li><b style="color:#ffc400">${n(tirar.length)} saem</b>: ${n(tirar.length - abaixo)} iguais à tabela e ${n(abaixo)} abaixo (esses clientes passam a pagar a tabela)</li>
           <li><b style="color:var(--lima)">${n(fica)} ficam</b> congelados, acima da tabela</li>
-          ${semTabela ? `<li>${n(semTabela)} ficam como estão: produto sem preço, em promoção ou cliente fora do seu acesso</li>` : ''}</ul>
+          ${semTabela ? `<li>${n(semTabela)} ficam como estão: produto sem preço, em promoção ou cliente que a API não respondeu${naoConferidos.size ? ` (${n(naoConferidos.size)} cliente${naoConferidos.size === 1 ? '' : 's'}: ${esc([...naoConferidos].slice(0, 20).join(', '))}${naoConferidos.size > 20 ? '…' : ''})` : ''}</li>` : ''}</ul>
         ${tirar.length ? `<div style="max-height:320px;overflow:auto;margin-bottom:8px" data-rolar><table class="ivtab"><thead><tr><th>Cliente</th><th>Produto</th><th>Congelado</th><th>Tabela hoje</th></tr></thead><tbody>${tirar.slice(0, 500).map((x) => `<tr><td><small>${esc(cli.get(Number(x.g.comprador_codigo))?.nome || x.g.comprador_codigo)}</small></td><td><small>${esc(x.nome || x.g.sku)} · cód. ${esc(x.codigo || x.g.sku)}</small></td><td>${esc(dinheiro(x.g.valor))}</td><td>${esc(dinheiro(x.tabela))}</td></tr>`).join('')}</tbody></table></div>${tirar.length > 500 ? `<div class="hint">Mostrando 500 de ${n(tirar.length)}.</div>` : ''}
         <div class="row" style="gap:8px"><button class="btn pri" id="lpIr" type="button">Tirar ${n(tirar.length)} do G360</button><button class="btn sec" id="lpPausa2" type="button" hidden>Pausar</button><span class="hint" id="lpAnd2" style="margin:0 0 0 8px" aria-live="polite"></span></div><div id="lpFim"></div>` : ''}`;
       $('lpIr')?.addEventListener('click', async (e2) => {

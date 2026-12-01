@@ -410,6 +410,7 @@ class Sim:
         if caminho == 'operadores/produtos/busca':
             dados, pag = self.filtrar(corpo); return self.ok(route, [prod_op(p) for p in dados], extra={'paginacao': pag})
         if caminho == 'operadores/produtos/precos':
+            if corpo['cliente'] in getattr(self, 'precos_falhar', set()): return route.fulfill(status=502, headers=CORS, body='Bad Gateway')
             P = {p['id']: p for p in self.produtos}; return self.ok(route, [prod_op(P[i], True) for i in corpo['ids'] if i in P])
         mm = re.match(r'operadores/clientes/(\d+)/precos-congelados(?:/(\d+))?$', caminho)
         if mm:
