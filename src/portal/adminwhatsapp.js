@@ -49,11 +49,14 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
     if (!cfg?.provedor_pronto) return '';
     if (modelosErro) return `<span class="okmsg bad">${esc(modelosErro)}</span>`;
     if (!modelos) return 'Carregando os modelos aprovados…';
-    if (!nome) return modelos.length ? `${modelos.length} modelo${modelos.length === 1 ? '' : 's'} aprovado${modelos.length === 1 ? '' : 's'}: toque no campo para escolher. No modelo, {{1}} vira o primeiro nome, {{2}} o link do portal e {{3}} a empresa.` : 'Nenhum modelo aprovado na Zaper ainda. Crie e aprove o modelo na Zaper (Templates) e volte aqui.';
+    if (!nome) return modelos.length ? `${modelos.length} modelo${modelos.length === 1 ? '' : 's'} aprovado${modelos.length === 1 ? '' : 's'}: toque no campo para escolher. No modelo, [nome] (ou {{1}}) vira o primeiro nome, [empresa] (ou {{2}}) a empresa e [link] (ou {{3}}) o link do portal.` : 'Nenhum modelo aprovado na Zaper ainda. Crie e aprove o modelo na Zaper (Templates) e volte aqui.';
     const m = modelos.find((x) => x.name === nome);
     if (!m) return `<span class="okmsg bad">O modelo "${esc(nome)}" não está aprovado na Zaper.</span>`;
-    const txt = m.body.replace(/\{\{1\}\}/g, '[nome]').replace(/\{\{2\}\}/g, '[link do portal]').replace(/\{\{3\}\}/g, '[empresa]');
-    return `<b>Vai assim:</b> ${esc(txt)}${m.params > 3 || m.header_params ? ' <span class="okmsg bad">Este modelo tem variáveis que o portal não preenche.</span>' : ''}`;
+    const papel = { 1: 'nome', 2: 'empresa', 3: 'link', nome: 'nome', primeiro_nome: 'nome', cliente: 'nome', contato: 'nome', empresa: 'empresa', razao_social: 'empresa', fantasia: 'empresa', loja: 'empresa', link: 'link', portal: 'link', url: 'link', site: 'link' };
+    const rot = { nome: '[primeiro nome do cliente]', empresa: '[empresa do cliente]', link: '[link do portal]' };
+    let ruim = !!m.header_params;
+    const txt = m.body.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}|\[([A-Za-z_]+)\]/g, (t, a, b) => { const p = papel[String(a ?? b).toLowerCase()]; if (!p) { ruim = true; return t; } return rot[p]; });
+    return `<b>Vai assim:</b> ${esc(txt)}${ruim ? ' <span class="okmsg bad">Este modelo tem variáveis que o portal não preenche (use nome, empresa ou link).</span>' : ''}`;
   };
   const carregarResultados = async () => {
     try { res = (await chamar('resultados', { dias: resDias })).dados; resErro = ''; } catch (e) { resErro = e.message; }

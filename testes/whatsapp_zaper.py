@@ -12,7 +12,7 @@ with sync_playwright() as pw:
     br = pw.chromium.launch(args=['--no-sandbox'])
     for w in (390, 1280):
         sim = Sim(); sim.wpp_provedor = True
-        sim.wpp_modelos = [{'name': 'ofertas_semana', 'language': 'pt_BR', 'body': 'Olá {{1}}! As ofertas da semana estão no portal: {{2}}', 'params': 2, 'header_params': 0, 'category': 'MARKETING'}]
+        sim.wpp_modelos = [{'name': 'ofertas_semana', 'language': 'pt_BR', 'body': 'Olá, [nome], tudo bem? Aqui é da [empresa]. Ofertas no portal: {{3}}', 'params': 3, 'header_params': 0, 'category': 'MARKETING'}]
         sim.cadastros.append({'id': 'c1', 'documento': '11111111000111', 'razao_social': 'Empresa Fictícia LTDA', 'whats': '34999990000', 'email': 'compras@example.invalid', 'aceita_whatsapp': True, 'status': 'aprovado', 'codigo_g360': 77, 'criado_em': '2026-11-25T10:00:00Z'})
         ctx = br.new_context(viewport={'width': w, 'height': 900}); pg = ctx.new_page(); pg.route('**/*', sim.rota); erros = []
         pg.on('pageerror', lambda e: erros.append(str(e)))
@@ -24,7 +24,7 @@ with sync_playwright() as pw:
         checar(pg.locator('#wpModelos option[value="ofertas_semana"]').count() == 1, f'{w}: modelo não veio nas sugestões')
         pg.fill('#wmMod', 'ofertas_semana')
         dica = pg.inner_text('[data-dica-modelo="manual"]')
-        checar('[nome]' in dica and '[link do portal]' in dica, f'{w}: prévia do modelo: {dica}')
+        checar('[primeiro nome do cliente]' in dica and '[empresa do cliente]' in dica and '[link do portal]' in dica, f'{w}: prévia do modelo: {dica}')
         pg.fill('#wmTxt', 'Olá, {nome}! Ofertas da semana: {portal}')
         # sem modelo não manda em massa (tem de dar erro)
         pg.fill('#wmMod', ''); pg.dispatch_event('#wmMod', 'change')

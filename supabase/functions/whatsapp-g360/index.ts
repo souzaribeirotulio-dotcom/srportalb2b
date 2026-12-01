@@ -12,8 +12,10 @@
    WhatsApp de verdade: API da Zaper (go.zaper.app). Segredo WHATSAPP_CHAVE = API Key da CONEXÃO do WhatsApp
    (Zaper → Conexões → a conexão da API Oficial → API Key) + "WhatsApp ligado". WHATSAPP_ENDPOINT é opcional
    (padrão https://go.zaper.app). Fora da janela de 24 horas o WhatsApp só aceita MODELO aprovado pela Meta:
-   POST /api/v1/send-template, com as variáveis do corpo {{1}} = primeiro nome, {{2}} = link do portal
-   (com a contagem de cliques), {{3}} = empresa. Sem modelo, só o teste (POST /api/v1/send-message, texto livre,
+   POST /api/v1/send-template. As variáveis do corpo são preenchidas pelo nome delas ([nome] ou {{nome}},
+   [empresa], [link]) ou, se forem números, na ordem {{1}} = primeiro nome, {{2}} = empresa, {{3}} = link do
+   portal (com a contagem de cliques), como nos modelos que a Souza Ribeiro já tem na Zaper.
+   Sem modelo, só o teste (POST /api/v1/send-message, texto livre,
    que a Meta só entrega a quem falou com a Souza Ribeiro nas últimas 24 horas).
    - modelos_listar → modelos aprovados (GET /api/v1/templates), para escolher no painel.
    E-mail de verdade: os mesmos segredos do Resend da ponte (EMAIL_ENDPOINT, EMAIL_CHAVE) + "E-mail ligado";
@@ -341,8 +343,26 @@ const detalheZaper = (st: number, j: Record<string, unknown> | null) => {
   const msg = typeof j?.error === "string" ? `: ${j.error.slice(0, 120)}` : "";
   return `Zaper recusou (${st}${cod})${msg}`.slice(0, 250);
 };
-/** Envia pela Zaper: com modelo, o modelo aprovado (vale fora das 24 horas); sem modelo, texto livre (só teste).
- *  {{1}} = primeiro nome, {{2}} = link do portal, {{3}} = empresa (só as que o modelo tiver). */
+/** Variáveis do modelo, na ordem em que aparecem: {{1}}, {{nome}} ou [nome]. */
+function variaveisDoModelo(m: Modelo): string[] {
+  const vistos: string[] = [];
+  // Com {{...}} no texto, os colchetes são só texto; sem eles, [nome] é a variável (como a Zaper mostra).
+  const re = /\{\{\s*[A-Za-z0-9_]+\s*\}\}/.test(m.body) ? /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g : /\[([A-Za-z_]+)\]/g;
+  for (const x of m.body.matchAll(re)) { const v = x[1].toLowerCase(); if (!vistos.includes(v)) vistos.push(v); }
+  if (vistos.length < m.params) for (let n = 1; vistos.length < m.params; n++) if (!vistos.includes(String(n))) vistos.push(String(n));
+  // Variáveis numeradas vão na ordem do número ({{1}}, {{2}}…), não na ordem em que aparecem no texto.
+  if (vistos.every((v) => /^[0-9]+$/.test(v))) vistos.sort((x, y) => Number(x) - Number(y));
+  return vistos.slice(0, Math.max(m.params, vistos.length));
+}
+const ORDEM = ["nome", "empresa", "link"];
+const SINONIMOS: Record<string, string> = { nome: "nome", primeiro_nome: "nome", cliente: "nome", contato: "nome", empresa: "empresa", razao_social: "empresa", fantasia: "empresa", loja: "empresa", link: "link", portal: "link", url: "link", site: "link" };
+/** O que vai em cada variável: pelo nome ou, sendo número, na ordem nome, empresa, link. null = não sabe preencher. */
+function papelDaVariavel(v: string): string | null {
+  if (/^[0-9]+$/.test(v)) return ORDEM[Number(v) - 1] ?? null;
+  return SINONIMOS[v] ?? null;
+}
+
+/** Envia pela Zaper: com modelo, o modelo aprovado (vale fora das 24 horas); sem modelo, texto livre (só teste). */
 async function enviarParceiro(fone: string, modelo: string, mensagem: string, c: Cand, link = PORTAL, envio: number | null = null): Promise<{ ok: boolean; detalhe: string; provedor_id?: string }> {
   try {
     let corpo: Record<string, unknown>; let caminho: string;
@@ -350,9 +370,12 @@ async function enviarParceiro(fone: string, modelo: string, mensagem: string, c:
       const m = (await modelosZaper()).find((x) => x.name === modelo) ?? (await modelosZaper(true)).find((x) => x.name === modelo);
       if (!m) return { ok: false, detalhe: `O modelo "${modelo}" não está aprovado na Zaper/Meta.` };
       if (m.header_params > 0) return { ok: false, detalhe: `O modelo "${modelo}" tem variável no cabeçalho, que o portal não preenche. Use um modelo com variáveis só no texto.` };
-      const valores = [c.nome || "tudo bem", link || PORTAL, c.empresa || "sua empresa"];
-      if (m.params > valores.length) return { ok: false, detalhe: `O modelo "${modelo}" tem ${m.params} variáveis; o portal preenche até 3 ({{1}} nome, {{2}} link, {{3}} empresa).` };
-      const parametros = valores.slice(0, m.params).map((v) => ({ type: "text", text: v }));
+      const valor: Record<string, string> = { nome: c.nome || "tudo bem", empresa: c.empresa || "sua empresa", link: link || PORTAL };
+      const vars = m.params ? variaveisDoModelo(m) : [];
+      const sem = vars.find((v) => !papelDaVariavel(v));
+      if (sem) return { ok: false, detalhe: `O modelo "${modelo}" tem a variável "${sem}", que o portal não sabe preencher (use nome, empresa ou link).` };
+      // Variável com nome (Meta "named"): vai com parameter_name; número: só o texto, na ordem.
+      const parametros = vars.map((v) => (/^[0-9]+$/.test(v) || m.body.includes(`[${v}]`) ? { type: "text", text: valor[papelDaVariavel(v)!] } : { type: "text", parameter_name: v, text: valor[papelDaVariavel(v)!] }));
       caminho = "/api/v1/send-template";
       corpo = { to: fone, template: { name: m.name, language: { code: m.language }, components: parametros.length ? [{ type: "body", parameters: parametros }] : [] } };
     } else {
