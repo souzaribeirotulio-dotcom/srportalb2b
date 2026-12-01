@@ -116,6 +116,6 @@ export function linhaCarrinho(p, unidadeId, quantidade) {
   return {
     produto_id: Number(p.id), unidade: op.id ? op.id : null, quantidade,
     nome: p.nome, codigo: p.codigo, unidadeNome: op.nome, precoTexto: op.preco || null,
-    fotos: p.fotos || [], id: p.id, seu_preco: op.seu_preco, disponivel: op.quantidade_disponivel ?? null,
+    fotos: p.fotos || [], id: p.id, seu_preco: ofertaValendo(op.promocao) ? null : op.seu_preco, disponivel: op.quantidade_disponivel ?? null,
   };
 }
