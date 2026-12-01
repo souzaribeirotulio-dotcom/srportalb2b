@@ -1157,6 +1157,15 @@ body:has(.mod.open) #souzinha-widget:not(.sz-open) { display: none !important; }
 .rel-mes{height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px}
 .rel-mes i{display:block;width:70%;background:var(--lima);border-radius:4px 4px 0 0}
 .rel-mes span{font-size:11px;color:var(--tx2)}
+.rel-mes em{font-style:normal;font-size:10px;color:var(--tx2);white-space:nowrap}
+.rel-meses{height:150px}
+.rel-mm{display:grid;gap:10px}
+.rel-mm h4{margin:0}
+.rel-mm-mes{border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:12px;display:grid;gap:8px;break-inside:avoid}
+.rel-mm-mes h5{margin:0;font-size:15px}
+.rel-mm-cats{display:flex;flex-wrap:wrap;gap:6px}
+.rel-mm-cats span{font-size:12px;border-radius:999px;padding:3px 10px;background:rgba(180,230,80,.12)}
+.rel-mm-cats b{margin-left:4px}
 .rel-resumo h4,.rel-cat h4{margin:0 0 8px;font-size:16px}
 .rel-linha{display:grid;grid-template-columns:minmax(110px,1fr) 2fr auto;gap:10px;align-items:center;padding:4px 0;font-size:14px}
 .rel-barra{height:8px;border-radius:6px;background:rgba(255,255,255,.08);overflow:hidden}
@@ -1177,6 +1186,7 @@ body:has(.mod.open) #souzinha-widget:not(.sz-open) { display: none !important; }
   .rel-tab tr{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.06)}
   .rel-tab td{border:0;padding:0}
   .rel-tab td:first-child{grid-column:1/-1}
+  .rel-mm .rel-tab td:nth-child(2){grid-column:1/-1;font-size:12px;color:var(--tx2)}
   .rel-tab td.n{text-align:left;font-size:12px;color:var(--tx2)}
   .rel-tab td.n:last-child{text-align:right;color:inherit}
   .rel .m-only{display:inline}
@@ -1188,7 +1198,9 @@ body:has(.mod.open) #souzinha-widget:not(.sz-open) { display: none !important; }
   body.rel-imprimir .rel *{color:#111 !important;border-color:#ccc !important}
   body.rel-imprimir .rel-barra{background:#eee !important}
   body.rel-imprimir .rel-barra i,body.rel-imprimir .rel-mes i{background:#4a7d00 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  body.rel-imprimir .nao-imprimir{display:none !important}
+  body.rel-imprimir .nao-imprimir,body.rel-imprimir #relX{display:none !important}
+  body.rel-imprimir .rel-mm-cats span{background:#eef6dc !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .rel-mm-mes{break-inside:avoid}
   .rel-cat{break-inside:avoid}
 }
 

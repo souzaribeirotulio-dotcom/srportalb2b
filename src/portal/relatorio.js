@@ -15,6 +15,7 @@ import { mostrarMensagemErro } from '../ui/mensagem.js';
 import { $, esc } from './comum.js';
 
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const MESES_NOME = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 const detalhes = new Map(); // id do pedido → pedido (por sessão da página)
 let tokenDetalhes = null;
 let execucao = 0;
@@ -67,11 +68,13 @@ async function detalhar(lista, aoAndar, minha) {
 function montar(pedidos) {
   const zero = () => new Decimal(0);
   const porMes = Array.from({ length: 12 }, () => zero());
+  const meses = Array.from({ length: 12 }, () => ({ pedidos: 0, frete: zero(), prods: new Map(), cats: new Map() }));
   const cats = new Map(); const prods = new Map();
   let produtos = zero(); let frete = zero(); let total = zero();
   for (const p of pedidos) {
     total = total.plus(p.total || 0); frete = frete.plus(p.frete?.valor || 0);
-    porMes[Number(String(p.data).slice(5, 7)) - 1] = porMes[Number(String(p.data).slice(5, 7)) - 1].plus(p.total || 0);
+    const mi = Number(String(p.data).slice(5, 7)) - 1; const mes = meses[mi];
+    porMes[mi] = porMes[mi].plus(p.total || 0); mes.pedidos += 1; mes.frete = mes.frete.plus(p.frete?.valor || 0);
     for (const i of p.itens || []) {
       const v = new Decimal(i.total || 0); produtos = produtos.plus(v);
       const cat = categoriaExibicao({ id: i.produto_id, codigo: i.codigo, nome: i.nome }) || 'Outros';
@@ -80,9 +83,12 @@ function montar(pedidos) {
       const r = prods.get(chave) || { nome: nomeDoItem(i), codigo: i.codigo, unidade: i.unidade, categoria: cat, qtd: zero(), total: zero(), pedidos: new Set(), ultima: '' };
       r.qtd = r.qtd.plus(i.quantidade || 0); r.total = r.total.plus(v); r.pedidos.add(p.id); if (p.data > r.ultima) r.ultima = p.data;
       prods.set(chave, r);
+      const rm = mes.prods.get(chave) || { nome: r.nome, codigo: i.codigo, unidade: i.unidade, categoria: cat, qtd: zero(), total: zero() };
+      rm.qtd = rm.qtd.plus(i.quantidade || 0); rm.total = rm.total.plus(v); mes.prods.set(chave, rm);
+      mes.cats.set(cat, (mes.cats.get(cat) || zero()).plus(v));
     }
   }
-  return { porMes, total, produtos, frete, cats: [...cats.values()].sort((a, b) => b.total.cmp(a.total)), prods: [...prods.values()].sort((a, b) => b.total.cmp(a.total)), pedidos: pedidos.length };
+  return { porMes, meses, total, produtos, frete, cats: [...cats.values()].sort((a, b) => b.total.cmp(a.total)), prods: [...prods.values()].sort((a, b) => b.total.cmp(a.total)), pedidos: pedidos.length };
 }
 
 const pct = (parte, todo) => (todo.isZero() ? 0 : parte.div(todo).times(100).toDecimalPlaces(1).toNumber());
@@ -107,7 +113,14 @@ function html(ano, r, anos) {
       <div><span>Pedidos</span><b>${r.pedidos}</b></div>
       <div><span>Valor médio por pedido</span><b>${esc(dinheiro(ticket.toFixed(2)))}</b></div>
       <div><span>Produtos diferentes</span><b>${r.prods.length}</b></div></div>
-    <section class="rel-meses" aria-label="Compras por mês">${r.porMes.map((v, i) => `<div class="rel-mes" title="${MESES[i]}: ${esc(dinheiro(v.toFixed(2)))}"><i style="height:${maxMes.isZero() ? 0 : Math.max(v.isZero() ? 0 : 3, pct(v, maxMes))}%"></i><span>${MESES[i]}</span></div>`).join('')}</section>
+    <section class="rel-meses" aria-label="Compras por mês">${r.porMes.map((v, i) => `<div class="rel-mes" title="${MESES[i]}: ${esc(dinheiro(v.toFixed(2)))}">${v.isZero() ? '' : `<em>${esc(dinheiro(v.toFixed(0)).replace(',00', ''))}</em>`}<i style="height:${maxMes.isZero() ? 0 : Math.max(v.isZero() ? 0 : 3, pct(v, maxMes))}%"></i><span>${MESES[i]}</span></div>`).join('')}</section>
+    <section class="rel-mm"><h4>Mês a mês</h4>${r.meses.map((m, i) => ({ m, i })).filter(({ m }) => m.pedidos).reverse().map(({ m, i }) => {
+      const itens = [...m.prods.values()].sort((a, b) => a.categoria.localeCompare(b.categoria, 'pt') || b.total.cmp(a.total));
+      return `<div class="rel-mm-mes"><div class="rel-cat-h"><h5>${MESES_NOME[i]}</h5><span><b>${esc(dinheiro(r.porMes[i].toFixed(2)))}</b> <small>· ${m.pedidos} ${m.pedidos === 1 ? 'pedido' : 'pedidos'}${m.frete.isZero() ? '' : ` · frete ${esc(dinheiro(m.frete.toFixed(2)))}`}</small></span></div>
+        <div class="rel-mm-cats">${[...m.cats.entries()].sort((a, b) => b[1].cmp(a[1])).map(([c, v]) => `<span>${esc(c)} <b>${esc(dinheiro(v.toFixed(2)))}</b></span>`).join('')}</div>
+        <table class="rel-tab"><thead><tr><th>Produto</th><th>Departamento</th><th class="n">Quantidade</th><th class="n">Total</th></tr></thead>
+        <tbody>${itens.map((p) => `<tr><td>${esc(p.nome)}<small>Cód. ${esc(p.codigo || '')}</small></td><td><span class="m-only">· </span>${esc(p.categoria)}</td><td class="n">${esc(quantidade(p.qtd.toFixed()))}${p.unidade ? ` ${esc(p.unidade)}` : ''}</td><td class="n"><b>${esc(dinheiro(p.total.toFixed(2)))}</b></td></tr>`).join('')}</tbody></table></div>`;
+    }).join('')}</section>
     <section class="rel-resumo"><h4>Por departamento</h4>${r.cats.map((c) => `<div class="rel-linha"><span>${esc(c.nome)}</span><div class="rel-barra"><i style="width:${pct(c.total, r.produtos)}%"></i></div><b>${esc(dinheiro(c.total.toFixed(2)))}</b></div>`).join('')}
       ${r.frete.isZero() ? '' : `<div class="rel-linha"><span>Frete</span><div></div><b>${esc(dinheiro(r.frete.toFixed(2)))}</b></div>`}</section>
     ${blocos}` : `<div class="empty2">Você não fez pedidos pelo portal em ${ano}.</div>`}
