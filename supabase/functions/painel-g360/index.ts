@@ -37,7 +37,7 @@ async function resumo(t: string): Promise<string> {
 
 /* O operador vem sempre de GET operadores/me com o token dele (nunca do navegador): código e
    vendedores da carteira no G360. Guardado por até 1 minuto pelo resumo do token, nunca pelo token. */
-type Operador = { ate: number; codigo: number; vendedores: string[]; codigos: number[] };
+type Operador = { ate: number; codigo: number; nome: string; vendedores: string[]; codigos: number[] };
 const operadores = new Map<string, Operador>();
 const normal = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
 /** null = sessão encerrada; lança se a API não respondeu. */
@@ -54,7 +54,7 @@ async function operador(token: string): Promise<Operador | null> {
   if (!Number.isSafeInteger(d?.operador?.codigo)) throw new Error("me sem operador");
   const vendedores = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { nome?: unknown }) => normal(String(v?.nome ?? ""))).filter(Boolean);
   const codigos = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { codigo?: unknown }) => Number(v?.codigo)).filter((n: number) => Number.isSafeInteger(n) && n > 0);
-  const v = { ate: Date.now() + CONFERENCIA_MS, codigo: d.operador.codigo as number, vendedores, codigos };
+  const v = { ate: Date.now() + CONFERENCIA_MS, codigo: d.operador.codigo as number, nome: String(d.operador.nome || d.operador.usuario || "").trim().slice(0, 120), vendedores, codigos };
   operadores.set(h, v);
   if (operadores.size > 500) for (const [k, x] of operadores) if (x.ate < Date.now()) operadores.delete(k);
   return v;
@@ -99,6 +99,8 @@ async function vendedorNoG360(codigos: number[]): Promise<Map<number, number>> {
 const PRECISA: Record<string, string[]> = {
   cadastros_listar: ["cli", "visita"], cadastro_decidir: ["cli", "visita"], cadastro_vincular: ["cli", "visita"], cliente_salvar: ["cli", "visita"],
   negociacoes_listar: ["neg"], negociacao_decidir: ["neg"],
+  // Preço proposto pelo vendedor (sem o acesso 500110): quem mexe na Minha Lista do cliente propõe.
+  negociacao_propor: ["cli", "visita", "neg"], propostas_do_cliente: ["cli", "visita", "neg"],
   inteligencia: ["intel"], ocorrencias_listar: ["ocor"],
   ensinos_salvar: ["souzinha"], ensinos_apagar: ["souzinha"],
   config_salvar: ["cfg"], categorias_salvar: ["cfg"], secoes_salvar: ["cfg"], sinonimos_salvar: ["cfg"], vendedores_salvar: ["cfg"],
@@ -118,7 +120,7 @@ async function podeFicha(id: string, op: Operador): Promise<boolean> {
   return !!data && fichaDele(data, op, await vendDasFichas([data]));
 }
 
-async function executar(acao: string, d: Record<string, unknown>, token: string, op: Operador, ehAdmin: boolean): Promise<[number, unknown]> {
+async function executar(acao: string, d: Record<string, unknown>, token: string, op: Operador, ehAdmin: boolean, perms: string[] = []): Promise<[number, unknown]> {
   if (acao === "cadastros_listar") {
     const { data, error } = await admin.from("portal_cadastros").select("*").eq("loja", loja)
       .order("criado_em", { ascending: false }).limit(300);
@@ -410,11 +412,12 @@ async function executar(acao: string, d: Record<string, unknown>, token: string,
     // Chamada depois que o painel já gravou o preço congelado no G360 (aprovada) ou para recusar.
     const id = texto(d.id, 40); const status = texto(d.status, 12);
     if (!/^[0-9a-f-]{36}$/.test(id) || !["aprovada", "recusada"].includes(status)) return [400, { mensagem: "Dados inválidos." }];
-    if (!ehAdmin) {
-      const { data: n0 } = await admin.from("portal_negociacoes").select("comprador_codigo").eq("id", id).eq("loja", loja).maybeSingle();
-      if (!n0 || !clienteLiberado(Number(n0.comprador_codigo), op, await vendedorNoG360([Number(n0.comprador_codigo)]))) return [404, { mensagem: "Negociação não encontrada." }];
-    }
-    const linha: Record<string, unknown> = { status, resposta: texto(d.resposta, 400) || null, decidido_por: "Equipe (usuário do G360)", atualizado_em: new Date().toISOString() };
+    const { data: n0 } = await admin.from("portal_negociacoes").select("comprador_codigo, origem").eq("id", id).eq("loja", loja).maybeSingle();
+    if (!n0) return [404, { mensagem: "Negociação não encontrada." }];
+    if (!ehAdmin && !clienteLiberado(Number(n0.comprador_codigo), op, await vendedorNoG360([Number(n0.comprador_codigo)]))) return [404, { mensagem: "Negociação não encontrada." }];
+    // Proposta de vendedor: só quem tem "Preços congelados" decide (e o G360 ainda confere o acesso 500110 ao gravar).
+    if (n0.origem === "vendedor" && !ehAdmin && !perms.includes("cong")) return [403, { mensagem: "Só quem tem a permissão Preços congelados aprova ou recusa a proposta do vendedor." }];
+    const linha: Record<string, unknown> = { status, resposta: texto(d.resposta, 400) || null, decidido_por: op.nome || "Equipe (usuário do G360)", atualizado_em: new Date().toISOString() };
     if (status === "aprovada") {
       const preco = texto(d.preco_aprovado, 20); const ate = texto(d.valido_ate, 10);
       if (!/^[0-9]{1,11}(\.[0-9]{1,7})?$/.test(preco) || !/^\d{4}-\d{2}-\d{2}$/.test(ate)) return [400, { mensagem: "Preço ou data inválidos." }];
@@ -424,6 +427,39 @@ async function executar(acao: string, d: Record<string, unknown>, token: string,
     if (error) throw error;
     if (!data?.length) return [409, { mensagem: "Esta negociação já foi respondida ou cancelada pelo cliente." }];
     return [200, { ok: true }];
+  }
+  if (acao === "negociacao_propor") {
+    // O vendedor propõe o preço congelado de um cliente dele; nada vai ao G360 até alguém aprovar.
+    const comprador = Number(d.comprador); const produto = Number(d.produto_id);
+    const preco = texto(d.preco, 20); const inicio = texto(d.inicio, 10); const fim = texto(d.fim, 10);
+    if (!Number.isSafeInteger(comprador) || comprador < 1 || !Number.isSafeInteger(produto) || produto < 1) return [400, { mensagem: "Dados inválidos." }];
+    if (!/^[0-9]{1,11}(\.[0-9]{1,4})?$/.test(preco) || !(Number(preco) > 0)) return [400, { mensagem: "Digite o preço, por exemplo 12,50." }];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(inicio) || !/^\d{4}-\d{2}-\d{2}$/.test(fim) || fim < inicio) return [400, { mensagem: "A data final precisa ser igual ou depois da inicial." }];
+    if (!ehAdmin && !clienteLiberado(comprador, op, await vendedorNoG360([comprador]))) return [404, { mensagem: "Cliente fora da sua carteira." }];
+    const atual = texto(d.preco_atual, 20);
+    const agora = new Date().toISOString();
+    // Uma proposta aberta por cliente e produto: a nova substitui a anterior.
+    await admin.from("portal_negociacoes").update({ status: "cancelada", resposta: "Substituída por uma proposta nova.", atualizado_em: agora })
+      .eq("loja", loja).eq("origem", "vendedor").eq("status", "aberta").eq("comprador_codigo", comprador).eq("produto_id", produto);
+    const { data, error } = await admin.from("portal_negociacoes").insert({
+      loja, comprador_codigo: comprador, comprador_nome: texto(d.comprador_nome, 200) || null, produto_id: produto,
+      codigo: texto(d.codigo, 40) || String(produto), produto_nome: texto(d.produto_nome, 200) || `Produto ${produto}`,
+      unidade: texto(d.unidade, 40) || null, unidade_id: texto(d.unidade_id, 100) || null,
+      preco_atual: /^[0-9]{1,11}(\.[0-9]{1,7})?$/.test(atual) ? atual : null, preco_desejado: preco,
+      mensagem: texto(d.mensagem, 400) || null, inicio, valido_ate: fim,
+      origem: "vendedor", solicitado_por_codigo: op.codigo, solicitado_por_nome: op.nome || null,
+    }).select("id").single();
+    if (error) throw error;
+    return [200, { ok: true, id: data.id }];
+  }
+  if (acao === "propostas_do_cliente") {
+    const comprador = Number(d.comprador);
+    if (!Number.isSafeInteger(comprador) || comprador < 1) return [400, { mensagem: "Dados inválidos." }];
+    if (!ehAdmin && !clienteLiberado(comprador, op, await vendedorNoG360([comprador]))) return [200, { dados: [] }];
+    const { data, error } = await admin.from("portal_negociacoes").select("id, produto_id, preco_desejado, preco_aprovado, inicio, valido_ate, status, resposta, solicitado_por_nome, decidido_por, criado_em, atualizado_em")
+      .eq("loja", loja).eq("origem", "vendedor").eq("comprador_codigo", comprador).gte("criado_em", new Date(Date.now() - 60 * 86400_000).toISOString()).order("criado_em", { ascending: false }).limit(200);
+    if (error) throw error;
+    return [200, { dados: data ?? [] }];
   }
   if (acao === "lotes_listar") {
     const { data, error } = await admin.from("portal_lotes_fotos").select("id, numero, responsavel, codigos, pulados, criado_em").eq("loja", loja).order("numero", { ascending: false }).limit(500);
@@ -809,7 +845,7 @@ Deno.serve(async (req) => {
     const lista: string[] = Array.isArray(perms) ? perms.map(String) : [];
     const ehAdmin = lista.includes("permissoes");
     if (PRECISA[acao] && !ehAdmin && !PRECISA[acao].some((p) => lista.includes(p))) return json(403, { mensagem: "Seu usuário não tem acesso a esta área do painel." });
-    const [s, b] = await executar(acao, (corpo.dados ?? {}) as Record<string, unknown>, token, op, ehAdmin);
+    const [s, b] = await executar(acao, (corpo.dados ?? {}) as Record<string, unknown>, token, op, ehAdmin, lista);
     return json(s, b);
   } catch (e) {
     console.warn("painel-g360: falha no banco", String(corpo.acao || ""), String((e as { code?: string })?.code ?? ""), String((e as Error)?.message ?? "").slice(0, 160));

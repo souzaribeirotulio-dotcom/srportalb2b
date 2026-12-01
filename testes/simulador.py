@@ -414,6 +414,8 @@ class Sim:
         mm = re.match(r'operadores/clientes/(\d+)/precos-congelados(?:/(\d+))?$', caminho)
         if mm:
             if m == 'GET': return self.ok(route, {'itens': self.congelados, 'proximo': None, 'disponivel': True})
+            if m in ('POST', 'PUT', 'DELETE') and getattr(self, 'congelar_sem_acesso', False):
+                return self.erro(route, 403, 'OPERADOR_SEM_ACESSO', 'Seu operador não tem acesso para gerir preço congelado.', 'fornecedor')
             if m == 'POST':
                 r = {'id': len(self.congelados) + 1, 'cliente': int(mm.group(1)), 'produto': corpo['produto'], 'unidade_id': corpo.get('unidade_id'),
                      'valor': f"{Decimal(corpo['valor']):.7f}", 'inicio': corpo['inicio'], 'fim': corpo['fim'], 'situacao': 'ativo'}
@@ -859,6 +861,15 @@ class Sim:
                 self.banners.append(b); return res(200, {'dados': {'id': b['id']}})
             if ac == 'banner_apagar': self.banners = [b for b in self.banners if b['id'] != d['id']]; return res(200, {'ok': True})
             if ac == 'clip_apagar': self.clips = [c for c in self.clips if c['id'] != d['id']]; return res(200, {'ok': True})
+            if ac == 'negociacao_propor':
+                for n in self.negociacoes:
+                    if n.get('origem') == 'vendedor' and n['status'] == 'aberta' and n['comprador_codigo'] == d['comprador'] and n['produto_id'] == d['produto_id']: n['status'] = 'cancelada'
+                n = {'id': str(uuid.uuid4()), 'origem': 'vendedor', 'status': 'aberta', 'comprador_codigo': d['comprador'], 'comprador_nome': d.get('comprador_nome'), 'produto_id': d['produto_id'],
+                     'codigo': d.get('codigo'), 'produto_nome': d.get('produto_nome'), 'unidade': d.get('unidade'), 'preco_atual': d.get('preco_atual'), 'preco_desejado': d['preco'],
+                     'inicio': d['inicio'], 'valido_ate': d['fim'], 'solicitado_por_nome': 'Vendedor Fictício', 'criado_em': '2026-12-01T13:00:00+00:00', 'atualizado_em': '2026-12-01T13:00:00+00:00'}
+                self.negociacoes.append(n); return res(200, {'ok': True, 'id': n['id']})
+            if ac == 'propostas_do_cliente':
+                return res(200, {'dados': [n for n in reversed(self.negociacoes) if n.get('origem') == 'vendedor' and n['comprador_codigo'] == d['comprador']]})
             if ac == 'negociacoes_listar': return res(200, {'dados': list(reversed(self.negociacoes))})
             if ac == 'negociacao_decidir':
                 for n in self.negociacoes:

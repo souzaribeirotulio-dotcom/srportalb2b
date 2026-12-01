@@ -549,14 +549,14 @@ function pintarNegociacoes() {
   const hoje = new Date(); const fim = new Date(hoje.getTime() + 90 * 864e5);
   const iso = (d) => d.toISOString().slice(0, 10);
   alvo.innerHTML = L.length ? L.map((n) => `<div class="negadm" data-id="${esc(n.id)}">
-    <div class="nm"><b>${esc(n.produto_nome)}</b><small>Cód. ${esc(n.codigo)}${n.unidade ? ` · ${esc(n.unidade)}` : ''} · cliente <b>${esc(n.comprador_nome || '')}</b> (cód. ${esc(n.comprador_codigo)}) · ${esc(new Date(n.criado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))}</small>
-      <small>Preço de hoje: <b>${n.preco_atual ? esc(dinheiro(n.preco_atual)) : '—'}</b> · cliente pede <b style="color:var(--lima)">${esc(dinheiro(n.preco_desejado))}</b>${n.quantidade ? ` · quantidade ${esc(n.quantidade.replace('.', ','))}` : ''}</small>
+    <div class="nm">${n.origem === 'vendedor' ? `<small style="color:#ffd45c">🧑‍💼 Proposta do vendedor ${esc(n.solicitado_por_nome || '')}</small>` : ''}<b>${esc(n.produto_nome)}</b><small>Cód. ${esc(n.codigo)}${n.unidade ? ` · ${esc(n.unidade)}` : ''} · cliente <b>${esc(n.comprador_nome || '')}</b> (cód. ${esc(n.comprador_codigo)}) · ${esc(new Date(n.criado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))}</small>
+      <small>Preço de hoje: <b>${n.preco_atual ? esc(dinheiro(n.preco_atual)) : '—'}</b> · ${n.origem === 'vendedor' ? `vendedor propõe <b style="color:var(--lima)">${esc(dinheiro(n.preco_desejado))}</b>${n.inicio ? ` de ${esc(dataBr(n.inicio))}` : ''}${n.valido_ate && n.status === 'aberta' ? ` até ${esc(dataBr(n.valido_ate))}` : ''}` : `cliente pede <b style="color:var(--lima)">${esc(dinheiro(n.preco_desejado))}</b>`}${n.quantidade ? ` · quantidade ${esc(n.quantidade.replace('.', ','))}` : ''}</small>
       ${n.mensagem ? `<small>“${esc(n.mensagem)}”</small>` : ''}
       ${n.status !== 'aberta' ? `<small><span class="stt ${n.status === 'aprovada' ? 'aprovado' : 'reprovado'}">${SITN[n.status]}</span>${n.preco_aprovado ? ` ${esc(dinheiro(n.preco_aprovado))} até ${esc(dataBr(n.valido_ate))}` : ''}${n.resposta ? ` · ${esc(n.resposta)}` : ''}</small>` : ''}
       <div class="ngcusto hint" style="margin:4px 0 0"></div></div>
-    ${n.status === 'aberta' ? `<div class="ngform">
+    ${n.status === 'aberta' && n.origem === 'vendedor' && !pode('cong') ? '<div class="ngform"><span class="hint" style="margin:0">Aguardando aprovação de quem tem a permissão Preços congelados.</span></div>' : n.status === 'aberta' ? `<div class="ngform">
       <div class="pin"><span>R$</span><input data-v value="${esc(String(n.preco_desejado).replace('.', ','))}" inputmode="decimal" aria-label="Preço aprovado"></div>
-      <label class="hint" style="margin:0">Até <input type="date" data-ate value="${iso(fim)}" min="${iso(hoje)}"></label>
+      <label class="hint" style="margin:0">Até <input type="date" data-ate value="${n.origem === 'vendedor' && n.valido_ate >= iso(hoje) ? esc(n.valido_ate) : iso(fim)}" min="${iso(hoje)}"></label>
       <input class="inp" data-resp maxlength="400" placeholder="Resposta ao cliente (opcional)" aria-label="Resposta ao cliente">
       <div class="row"><button class="btn pri" data-ok type="button">Aprovar e congelar</button><button class="btn sec" data-no type="button">Recusar</button></div></div>` : ''}
   </div>`).join('') : vazio(st === 'aberta' ? 'Nenhum pedido de negociação aguardando resposta.' : 'Nenhuma negociação nesta situação.');
@@ -581,22 +581,25 @@ function pintarNegociacoes() {
     const resposta = el.querySelector('[data-resp]').value.trim();
     if (b.hasAttribute('data-no')) {
       b.disabled = true;
-      try { await painel('negociacao_decidir', { id: n.id, status: 'recusada', resposta }); toast('Negociação recusada — o cliente vê a resposta em Meus Pedidos'); desenharNegociacoes(); }
+      try { await painel('negociacao_decidir', { id: n.id, status: 'recusada', resposta }); toast(n.origem === 'vendedor' ? 'Proposta recusada — o vendedor vê o motivo na Minha Lista do cliente' : 'Negociação recusada — o cliente vê a resposta em Meus Pedidos'); desenharNegociacoes(); }
       catch (e) { b.disabled = false; toast(e.message); }
       return;
     }
     const valor = valorPainel(el.querySelector('[data-v]').value); const ate = el.querySelector('[data-ate]').value;
-    const inicio = new Date().toISOString().slice(0, 10);
+    const hojeIso = new Date().toISOString().slice(0, 10);
+    // Proposta do vendedor com início no futuro: vale a partir dessa data; senão, de hoje.
+    const inicio = n.origem === 'vendedor' && n.inicio && n.inicio > hojeIso ? n.inicio : hojeIso;
     if (!valor) { toast('Digite o preço aprovado, por exemplo 12,50.'); return; }
-    if (!ate || ate < inicio) { toast('A data final precisa ser hoje ou depois.'); return; }
+    if (!ate || ate < inicio) { toast('A data final precisa ser igual ou depois do início.'); return; }
     b.disabled = true; b.textContent = 'Gravando no G360…';
     try {
-      await incluirPrecoCongelado(op.token, n.comprador_codigo, { produto: Number(n.produto_id), unidade_id: n.unidade_id || null, valor, inicio, fim: ate });
+      const gravado = await incluirPrecoCongelado(op.token, n.comprador_codigo, { produto: Number(n.produto_id), unidade_id: n.unidade_id || null, valor, inicio, fim: ate });
+      if (n.origem === 'vendedor') preCadastro('pre_congelado_atualizar', { comprador: Number(n.comprador_codigo), produto_id: Number(n.produto_id), sku: String(n.codigo || ''), unidade: String(n.unidade || ''), valor, inicio, fim: ate, preco_id: gravado?.id ?? null }).catch(() => {});
     } catch (e) { b.disabled = false; b.textContent = 'Aprovar e congelar'; mostrarMensagemErro(el.querySelector('.ngcusto'), e); return; }
     await paraMinhaLista(n.comprador_codigo, [n.produto_id]);
     try { await painel('negociacao_decidir', { id: n.id, status: 'aprovada', preco_aprovado: valor, valido_ate: ate, resposta }); }
     catch (e) { toast(`Preço congelado no G360, mas a resposta ao cliente não foi gravada: ${e.message}`); }
-    toast('Aprovada ✓ — preço congelado no G360'); desenharNegociacoes();
+    toast(n.origem === 'vendedor' ? 'Proposta aprovada ✓ — preço congelado no G360' : 'Aprovada ✓ — preço congelado no G360'); desenharNegociacoes();
   }));
 }
 
@@ -1078,6 +1081,13 @@ async function montarLista(c, alvo = $('clLista'), embutido = false) {
     await itens();
   };
   let ativos = null; // códigos ativos no portal (null = sem a lista ainda: trata todos como ativos)
+  let propostas = new Map(); // produto_id → última proposta de preço do vendedor (aguardando ou recusada)
+  const htmlProposta = (n) => {
+    if (!n) return '';
+    if (n.status === 'aberta') return `<small style="display:block;color:#ffd45c">⏳ proposta ${esc(dinheiro(n.preco_desejado))} aguardando aprovação</small>`;
+    if (n.status === 'recusada' && Date.now() - Date.parse(n.atualizado_em) < 7 * 864e5) return `<small style="display:block;color:#ffb5ac">✕ proposta ${esc(dinheiro(n.preco_desejado))} recusada${n.resposta ? `: ${esc(n.resposta)}` : ''}</small>`;
+    return '';
+  };
   const noPortal = (p) => !!p && registro(p)?.oculto !== true && (!ativos || ativos.has(String(p.codigo)));
   async function itens() {
     const box = $('mlItens');
@@ -1088,6 +1098,9 @@ async function montarLista(c, alvo = $('clLista'), embutido = false) {
       const cods = await codigosAtivosPublicos(); ativos = cods ? new Set(cods) : null;
       for (let i = 0; i < ids.length; i += 50) precos = precos.concat(await consultarPrecosOperador(op.token, c.codigo, ids.slice(i, i + 50)));
     } catch (e) { erroEm(box, e, itens); return; }
+    // Propostas de preço do vendedor (aguardando aprovação ou recusadas): a mais recente de cada produto.
+    propostas = new Map();
+    try { for (const n of (await painel('propostas_do_cliente', { comprador: Number(c.codigo) })).dados || []) if (!propostas.has(Number(n.produto_id))) propostas.set(Number(n.produto_id), n); } catch { /* sem as propostas: a lista segue */ }
     const porId = new Map(precos.map((p) => [Number(p.id), p]));
     const ordem = [...ids].sort((x, y) => Number(noPortal(porId.get(y))) - Number(noPortal(porId.get(x))));
     const fora = ids.filter((id) => !noPortal(porId.get(id))).length;
@@ -1096,7 +1109,7 @@ async function montarLista(c, alvo = $('clLista'), embutido = false) {
       const p = porId.get(id); const ativo = noPortal(p);
       return `<div class="crow" data-id="${id}" style="${ativo ? '' : 'opacity:.6'}"><div class="g360-mini" data-foto="${id}"><span>…</span></div>
         <div class="nm">${esc(p ? nomeExibicao(p) : `Produto ${id}`)}<small>Cód. ${esc(p?.codigo || id)}${p ? dispPainel(p) : ' · fora do catálogo deste cliente'}${ativo ? '' : ' · <b style="color:#ff8a8a">fora do portal (o cliente não vê)</b>'}</small></div>
-        <div class="g">Preço do cliente<b>${p ? esc(dinheiro(p.preco)) : '—'}</b>${p?.preco_congelado ? `<small style="display:block;color:var(--lima)">❄ congelado ${esc(dinheiro(p.preco_congelado))}</small>` : ''}</div>
+        <div class="g">Preço do cliente<b>${p ? esc(dinheiro(p.preco)) : '—'}</b>${p?.preco_congelado ? `<small style="display:block;color:var(--lima)">❄ congelado ${esc(dinheiro(p.preco_congelado))}</small>` : ''}${htmlProposta(propostas.get(Number(id)))}</div>
         <div class="df2">${p ? margemHtml(p) : ''}</div>
         ${p ? '<button class="tool ab" data-cgl type="button" style="white-space:nowrap">❄ Congelar</button>' : '<div></div>'}
         <button class="rm" data-rm title="Tirar da lista">×</button></div>
@@ -1124,13 +1137,15 @@ async function montarLista(c, alvo = $('clLista'), embutido = false) {
     if (!box.hidden) { box.hidden = true; return; }
     const hoje = new Date().toISOString().slice(0, 10); const f = new Date(); f.setFullYear(f.getFullYear() + 1);
     const custo = p.custo_visivel && p.custo !== null ? Number(p.custo) : null;
+    const direto = pode('cong'); // sem "Preços congelados": o vendedor propõe e alguém aprova
     box.hidden = false;
     box.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;padding:4px 16px 14px 16px">
       <div class="pin"><span>R$</span><input data-cgv inputmode="decimal" placeholder="${esc(valorTela(p.preco_congelado || p.preco))}" aria-label="Preço congelado"></div>
       <label class="hint" style="margin:0">De <input type="date" data-cgi value="${hoje}"></label>
       <label class="hint" style="margin:0">Até <input type="date" data-cgf value="${f.toISOString().slice(0, 10)}" min="${hoje}"></label>
-      <button class="btn pri" data-cgok type="button" style="height:36px">${p.preco_congelado ? 'Alterar no G360' : 'Congelar no G360'}</button>
-      ${p.preco_congelado ? '<button class="btn sec" data-cgfim type="button" style="height:36px">Tirar o congelado</button>' : ''}
+      <button class="btn pri" data-cgok type="button" style="height:36px">${direto ? (p.preco_congelado ? 'Alterar no G360' : 'Congelar no G360') : 'Enviar para aprovação'}</button>
+      ${p.preco_congelado && direto ? '<button class="btn sec" data-cgfim type="button" style="height:36px">Tirar o congelado</button>' : ''}
+      ${direto ? '' : '<span class="hint" style="margin:0;flex-basis:100%">O preço só vale depois que alguém com a permissão Preços congelados aprovar em 💬 Negociações.</span>'}
       <span class="hint" data-cgmg style="margin:0">Tabela para o cliente: <b>${esc(dinheiro(p.preco))}</b>${custo !== null ? ` · custo R$ ${esc(numeroPainel(custo, 2))}` : ''}${p.preco_congelado ? ` · congelado hoje: <b>${esc(dinheiro(p.preco_congelado))}</b>` : ''}</span>
       <div data-cgerr style="flex-basis:100%" aria-live="polite"></div></div>`;
     const inp = box.querySelector('[data-cgv]'); inp.focus();
@@ -1146,7 +1161,7 @@ async function montarLista(c, alvo = $('clLista'), embutido = false) {
       } while (!vigente && apos);
       return vigente;
     };
-    if (p.preco_congelado) {
+    if (p.preco_congelado && direto) {
       acharVigente().then((v) => { if (!v) return; inp.value = valorTela(v.valor); box.querySelector('[data-cgi]').value = v.inicio; box.querySelector('[data-cgf]').value = v.fim; box.querySelector('[data-cgf]').min = v.inicio; }).catch(() => {});
       box.querySelector('[data-cgfim]').onclick = async (ev) => {
         const b = ev.currentTarget; const err = box.querySelector('[data-cgerr]'); err.innerHTML = '';
@@ -1172,6 +1187,7 @@ async function montarLista(c, alvo = $('clLista'), embutido = false) {
       const inicio = box.querySelector('[data-cgi]').value; const fim = box.querySelector('[data-cgf]').value;
       if (!valor) { err.innerHTML = '<div class="okmsg bad">Digite o preço, por exemplo 12,50.</div>'; inp.focus(); return; }
       if (!inicio || !fim || fim < inicio) { err.innerHTML = '<div class="okmsg bad">A data final precisa ser igual ou depois da inicial.</div>'; return; }
+      if (!direto) { propor(b, err, { valor, inicio, fim }); return; }
       b.disabled = true; b.textContent = 'Gravando no G360…';
       try {
         const v = p.preco_congelado ? await acharVigente() : null;
@@ -1181,8 +1197,25 @@ async function montarLista(c, alvo = $('clLista'), embutido = false) {
         preCadastro('pre_congelado_atualizar', { comprador: Number(c.codigo), produto_id: Number(p.id), sku: String(p.codigo || ''), unidade: String(p.unidade || ''), valor, inicio, fim, preco_id: gravado?.id ?? v?.id ?? null }).catch(() => {});
         const naLista = await paraMinhaLista(c.codigo, [p.id]);
         toast(`Preço congelado no G360 ✓ ${dinheiro(valor)}${naLista ? ' · na Minha Lista' : ''}`); itens();
-      } catch (e) { b.disabled = false; b.textContent = p.preco_congelado ? 'Alterar no G360' : 'Congelar no G360'; if (e.status === 401) { encerrarOperador(e.message); return; } mostrarMensagemErro(err, e); }
+      } catch (e) {
+        b.disabled = false; b.textContent = p.preco_congelado ? 'Alterar no G360' : 'Congelar no G360';
+        if (e.status === 401) { encerrarOperador(e.message); return; }
+        mostrarMensagemErro(err, e);
+        // O G360 não deixa este usuário gravar (acesso 500110): oferece mandar para aprovação.
+        if (e.codigo === 'OPERADOR_SEM_ACESSO') {
+          err.insertAdjacentHTML('beforeend', '<button class="btn pri" data-cgprop type="button" style="height:36px;margin-top:8px">Enviar para aprovação</button>');
+          err.querySelector('[data-cgprop]').onclick = (ev2) => propor(ev2.currentTarget, err, { valor, inicio, fim });
+        }
+      }
     };
+    /** Proposta do vendedor: fica aguardando em 💬 Negociações; nada vai ao G360 agora. */
+    async function propor(b, err, { valor, inicio, fim }) {
+      b.disabled = true; b.textContent = 'Enviando…';
+      try {
+        await painel('negociacao_propor', { comprador: Number(c.codigo), comprador_nome: c.nome || '', produto_id: Number(p.id), codigo: String(p.codigo || ''), produto_nome: nomeExibicao(p), unidade: String(p.unidade || ''), preco_atual: String(p.preco ?? ''), preco: valor, inicio, fim });
+        toast(`Proposta de ${dinheiro(valor)} enviada para aprovação`); itens();
+      } catch (e) { b.disabled = false; b.textContent = 'Enviar para aprovação'; if (e.status === 401) { encerrarOperador(e.message); return; } err.innerHTML = `<div class="okmsg bad">${esc(e.message)}</div>`; }
+    }
   }
   async function buscar() {
     const q = $('mlQ').value.trim(); const res = $('mlRes');
