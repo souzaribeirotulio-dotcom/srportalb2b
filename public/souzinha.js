@@ -10,7 +10,7 @@ root.innerHTML=[
  '<section id="sz-panel" class="sz-panel" role="dialog" aria-label="Conversa com a Souzinha" aria-modal="false">',
  '<div class="sz-head"><span class="sz-avatar"><img src="/assets/souzinha-sac.svg" alt=""></span><div class="sz-head-txt"><strong>Souzinha</strong><small>Assistente virtual · Souza Ribeiro</small></div><button type="button" class="sz-close" aria-label="Fechar conversa">×</button></div>',
  '<div class="sz-messages" role="log" aria-live="polite" aria-relevant="additions text"></div>',
- '<div class="sz-actions" aria-label="Acessos rápidos"><button type="button" class="sz-chip sz-chip-human" data-sz="humano">🟢 WhatsApp humano</button><button type="button" class="sz-chip" data-sz="buscar">🔎 Buscar produto</button><button type="button" class="sz-chip" data-sz="lista">📋 Minha Lista</button><button type="button" class="sz-chip" data-sz="pedidos">🧾 Meus pedidos</button><button type="button" class="sz-chip" data-sz="ajuda">💬 Como comprar</button></div>',
+ '<div class="sz-actions" aria-label="Acessos rápidos"><button type="button" class="sz-chip sz-chip-human" data-sz="humano">🟢 WhatsApp humano</button><button type="button" class="sz-chip" data-sz="buscar">🔎 Buscar produto</button><button type="button" class="sz-chip" data-sz="lista">📋 Minha Lista</button><button type="button" class="sz-chip" data-sz="pedidos">🧾 Meus pedidos</button><button type="button" class="sz-chip" data-sz="relatorio">📊 Relatório de compras</button><button type="button" class="sz-chip" data-sz="ajuda">💬 Como comprar</button></div>',
  '<form class="sz-form"><input class="sz-input" type="text" maxlength="600" autocomplete="off" placeholder="Converse com a Souzinha..." aria-label="Escreva para a Souzinha"><button class="sz-send" type="submit" aria-label="Enviar mensagem">➤</button></form>',
  '<div class="sz-footnote">A Souzinha orienta sua compra. Preços e estoque são confirmados no portal.</div>',
  '</section>'
@@ -159,6 +159,12 @@ async function chat(text){
  say(message,true);
  input.value='';
  if(humanRequested(message)){helpHuman();return;}
+ // Relatório de compras: os números saem dos pedidos, pela API, nunca da IA.
+ if(/relat[oó]rio|o que (eu )?(j[aá] )?comprei|quanto (eu )?(j[aá] )?gastei|minhas compras do ano|hist[oó]rico de compras/i.test(message)){
+  const m=say('Claro! Montei o relatório com tudo o que você comprou pelo portal no ano, separado por departamento (limpeza, descartáveis, copa…). Dá para imprimir ou salvar em PDF.');
+  const b=document.createElement('button');b.type='button';b.className='sz-chip';b.textContent='📊 Abrir meu relatório';b.addEventListener('click',()=>navigate('rel'));
+  m.appendChild(document.createElement('br'));m.appendChild(b);scroll();return;
+ }
  const oldHistory=history.slice(-12);
  const typing=say('O Souzinha está escrevendo…');
  typing.classList.add('sz-typing');
@@ -201,6 +207,7 @@ root.querySelectorAll('[data-sz]').forEach(b=>b.addEventListener('click',()=>{
  const a=b.dataset.sz;
  if(a==='lista')return navigate('lista');
  if(a==='pedidos')return navigate('ped');
+ if(a==='relatorio')return navigate('rel');
  if(a==='humano')return helpHuman();
  if(a==='buscar'){input.focus({preventScroll:true});return chat('Você pode me ajudar a encontrar um produto?');}
  if(a==='ajuda')return chat('Como faço para comprar pelo portal?');

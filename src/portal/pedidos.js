@@ -11,6 +11,7 @@ import { comprarDeNovo } from './lista.js';
 import { andamentoDosPedidos } from '../api/entregas.js';
 import { pagamentoDisponivel, pagamentosSemPedido, descartarPagamento } from '../api/pagamentos.js';
 import { retomarPagamentoPendente } from './checkout.js';
+import { abrirRelatorio } from './relatorio.js';
 
 /* Andamento da entrega (SR Expedição): aparece embaixo de cada pedido quando a expedição já vinculou a NF. */
 const ICONE = { entregue: '✅', retirado: '✅', em_rota: '🚚', nao_entregue: '⚠️', nova_tentativa: '🔁', aguardando_saida: '📦', aguardando_retirada: '📦', nota_emitida: '🧾' };
@@ -103,6 +104,7 @@ const numero = (p) => (p.numero ? `Nº ${esc(p.numero)}` : 'Aguardando aprovaç�
 
 export async function desenharPedidos(ctx, abrirId = null) {
   const painel = $('pPanel');
+  if ($('pRel')) $('pRel').onclick = () => abrirRelatorio();
   painel.innerHTML = '<div class="empty2">Carregando pedidos…</div>';
   try {
     const { dados, paginacao } = await listarPedidos(sessao.token, pagina, LIMITE);

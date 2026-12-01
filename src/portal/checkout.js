@@ -23,6 +23,7 @@ import { avisarEvento } from '../api/push.js';
 import { linhaPromoRevisao, ofertaValendo } from './promocao.js';
 import { meuCredito, condicaoAPrazo, bloqueioCredito } from '../estado/credito.js';
 import { prepararLimiteOferta, excessosOferta, pedidoFeitoOferta } from '../estado/limite-oferta.js';
+import { carregarFeriados, previsaoEntrega, ehUberlandia } from '../estado/previsao.js';
 import { pagamentoDisponivel, criarPagamento, situacaoPagamentos, vincularPagamento, falhaPagamento, condicaoPermitePagarAgora } from '../api/pagamentos.js';
 
 const escolha = { modalidade: null, endereco_id: null, condicao_id: null, observacao: '' };
@@ -78,6 +79,7 @@ export async function abrirCheckout(contexto) {
   if (!linhasCarrinho().length) { box.innerHTML = `${cabecalho()}<div class="empty2">Seu carrinho está vazio.</div><div class="act"><button type="button" class="btn sec" id="cX">Voltar</button></div>`; $('cX').onclick = fechar; return; }
   box.innerHTML = `${cabecalho()}<div class="empty2">Carregando as opções de entrega e pagamento…</div>`;
   // "Pagar agora" (Mercado Pago): a consulta corre junto; sem resposta, o pedido segue como sempre.
+  carregarFeriados().then(() => { if (revisaoValida() && $('cResumo')) desenharResumo(); });
   pagamentoDisponivel(sessao.token).then((c) => { cfgPag = c; if (revisaoValida() && $('cResumo')) desenharResumo(); });
   meuCredito().then((c) => { credito = c; if (revisaoValida() && $('cResumo')) desenharResumo(); });
   prepararLimiteOferta().then(() => { if (revisaoValida() && $('cResumo')) desenharResumo(); }).catch(() => {});
@@ -203,7 +205,10 @@ function desenharResumo() {
   const bloqueado = sessao.comprador?.compra_bloqueada === true;
   const freteValor = r.frete.situacao === 'definido' ? dinheiro(r.frete.valor) : r.frete.situacao === 'gratis' ? 'Grátis' : r.frete.situacao === 'a_combinar' ? 'A combinar' : '—';
   const soFornecedor = (r.pendencias || []).length && r.pendencias.every((p) => p.responsavel === 'fornecedor');
-  $('cResumo').innerHTML = `
+  // Previsão de entrega: só entrega em Uberlândia (regra da Souza Ribeiro).
+  const end = escolha.modalidade === 'entrega' ? (opcoes?.enderecos || []).find((e) => e.id === Number(escolha.endereco_id)) : null;
+  const previsao = end && ehUberlandia(end.cidade) ? previsaoEntrega() : null;
+  $('cResumo').innerHTML = `${previsao ? `<div class="rv-aviso rv-previsao">🚚 <b>${esc(previsao.texto)}</b><small style="display:block">Entrega em Uberlândia, em dias úteis. Pedidos feitos até as 10h saem no mesmo dia.</small></div>` : ''}
     <div class="rv">${r.itens.map((i) => `<div class="rv-item"><div class="linha1"><span>${esc(quantidade(i.quantidade))} ${esc(String(i.unidade || '').toLowerCase())} · ${esc(nomeDoItem(i))}</span><b>${i.total ? esc(dinheiro(i.total)) : '—'}</b></div>
       <small>${i.preco_unitario ? `${esc(dinheiro(i.preco_unitario))} por ${esc(String(i.unidade || '').toLowerCase())}` : 'Sem preço'}${i.seu_preco && !ofertaValendo(i.promocao) ? ' <span class="tagcg">Seu preço</span>' : ''}</small>
       ${linhaPromoRevisao(i.promocao, i.unidade)}

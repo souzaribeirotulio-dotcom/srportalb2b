@@ -255,7 +255,7 @@ class Sim:
             return route.fulfill(status=200, headers={**CORS, 'Content-Type': 'image/gif'}, body=GIF)
         if caminho == 'opcoes':
             return self.ok(route, {'modalidades': ['entrega', 'retirada'], 'enderecos': [
-                {'id': 7, 'descricao': 'Matriz', 'endereco': 'Rua Exemplo', 'numero': '100', 'complemento': '', 'cidade': 'Cidade Exemplo', 'cep': '38400-000', 'principal': True}],
+                {'id': 7, 'descricao': 'Matriz', 'endereco': 'Rua Exemplo', 'numero': '100', 'complemento': '', 'cidade': getattr(self, 'cidade_endereco', 'Cidade Exemplo'), 'cep': '38400-000', 'principal': True}],
                 'pagamento': {'exigido': 'parcelas', 'condicoes': [
                     {'id': 1, 'descricao': 'À vista', 'parcelas': 1, 'dias': [0], 'pedido_minimo': None, 'parcela_minima': None, 'taxa_por_parcela': None, 'padrao': True, 'pix': False},
                     {'id': 2, 'descricao': '30/60 dias', 'parcelas': 2, 'dias': [30, 60], 'pedido_minimo': '200.00', 'parcela_minima': None, 'taxa_por_parcela': None, 'padrao': False, 'pix': False},
@@ -1080,6 +1080,8 @@ class Sim:
             return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps([{'nome': c, 'ordem': i} for i, c in enumerate(self.categorias)]))
         if tabela == 'portal_produtos_exibicao':
             return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps(list(self.exibicao.values())))
+        if tabela == 'portal_feriados':
+            return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps(getattr(self, 'feriados', [])))
         if tabela == 'portal_kits':
             return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps(getattr(self, 'kits', [])))
         if tabela == 'ocorrencias_g360':

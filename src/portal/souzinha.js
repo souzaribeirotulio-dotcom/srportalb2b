@@ -36,7 +36,7 @@ export function iniciarSouzinha(ctx) {
   window.SouzinhaPortal = {
     candidates: (texto) => buscarLocal(texto, { max: 24 }).map((l) => ({ cod: l.codigo, name: l.nome, category: l.categoria || '', unit: '' })),
     product: (cod) => { const r = porCodigo(cod); return r ? { code: r.codigo, name: r.nome, unit: r.categoria || '', price: '', image: VAZIO } : null; },
-    navigate: (sec) => ctx.ir({ lista: '/minha-lista', ped: '/pedidos', cat: '/catalogo' }[sec] || '/catalogo'),
+    navigate: (sec) => (sec === 'rel' ? ctx.exigirLogin(() => import('./relatorio.js').then((m) => m.abrirRelatorio())) : ctx.ir({ lista: '/minha-lista', ped: '/pedidos', cat: '/catalogo' }[sec] || '/catalogo')),
     search: (q) => ctx.buscar(q),
     view: (cod) => ctx.exigirLogin(async () => { try { const p = await produtoApi(cod); if (p) ctx.abrirDetalhe(p); else toast('Produto indisponível no seu catálogo.'); } catch (e) { toast(e.message); } }),
     addCart: (cod) => window.SouzinhaPortal.view(cod),
