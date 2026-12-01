@@ -506,6 +506,7 @@ class Sim:
             # Permissões próprias do painel: sim.perms_painel (padrão: tudo, menos 'executivos').
             corpo = json.loads(req.post_data or '{}')
             if corpo.get('token') not in self.op_tokens: return route.fulfill(status=401, headers=cab, content_type='application/json', body=json.dumps({'mensagem': 'Sua sessão do painel terminou. Entre novamente.'}))
+            if corpo.get('acao') == 'links_vendedor': return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps(getattr(self, 'links_vend', {'meus': [], 'todos': []})))
             pp = getattr(self, 'perms_painel', ['visita', 'cli', 'neg', 'prod', 'cong', 'mrg', 'intel', 'souzinha', 'cfg', 'ocor', 'remarketing'])
             return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps({'permissoes': pp, 'codigo': 12, 'nome': 'Operador Fictício'}))
         if p == '/functions/v1/push-g360':

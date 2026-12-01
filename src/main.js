@@ -34,6 +34,7 @@ try { document.getElementById('versao').textContent = `· versão ${__VERSAO__}`
 import { limparPedidosTela } from './portal/pedidos.js';
 import { iniciarAppInstalavel } from './ui/instalar.js';
 import { capturarCodigoExecutivo } from './estado/executivo.js';
+import { capturarLinkVendedor } from './estado/vendedor-link.js';
 
 
 // App instalável: registra o service worker e oferece "Instalar app".
@@ -43,6 +44,7 @@ const ATIVO = window.SR_ADAPTADOR !== 'mock';
 
 // O script no topo do index.html já apagou o token do endereço; aqui ele sai do window e fica só no módulo.
 capturarCodigoExecutivo();
+capturarLinkVendedor();
 if ('__srTokenSenha' in window) {
   receberTokenDoLink(window.__srTokenSenha);
   delete window.__srTokenSenha;

@@ -344,6 +344,21 @@ async function processar(id: string, k: Record<string, unknown>, doc: string, or
       endereco: { cep, numero: curto(k.numero || end.numero, 10), complemento: curto(k.complemento || end.complemento, 60) || null, logradouro: curto(k.logradouro || end.logradouro, 90) || null },
     };
     const fantasia = curto(k.fantasia || sug.fantasia, 90); if (fantasia) corpoFicha.fantasia = fantasia;
+    // Veio pelo link de um vendedor (?v=): a ficha nasce com ele, se o usuário técnico puder escolher o vendedor
+    // (editaveis de GET operadores/cadastro/cliente e opção na lista de vendedores). Senão fica anotado para a equipe.
+    const vendLink = Number(k.vendedor_codigo);
+    if (Number.isSafeInteger(vendLink) && vendLink > 0) {
+      const fr = await api("operadores/cadastro/cliente", { token });
+      const ed = ((fr.corpo?.dados ?? {}) as Record<string, unknown>).editaveis;
+      const editaveis = Array.isArray(ed) ? ed.map(String) : [];
+      let pode = editaveis.includes("vendedor");
+      if (pode) {
+        const rv = await api("operadores/referencias?tipo=vendedor", { token });
+        pode = Array.isArray(rv.corpo?.dados) && (rv.corpo!.dados as Array<{ id: number | null }>).some((o) => Number(o.id) === vendLink);
+      }
+      if (pode) corpoFicha.vendedor_id = vendLink;
+      else catObs += ` Veio pelo link do vendedor ${k.vendedor || vendLink}: confira o vendedor na ficha do G360.`;
+    }
     if (!fone || cep.length !== 8 || !(corpoFicha.endereco as Record<string, unknown>).numero || !corpoFicha.email) {
       await marcar(id, { auto_status: "revisar", auto_obs: "Faltou telefone, CEP, número ou e-mail para criar a ficha." }); await registrar("dados"); return analise;
     }

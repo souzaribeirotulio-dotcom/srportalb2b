@@ -32,6 +32,7 @@ import { definirEncerramentoOperador, definirAtividadeOperador } from '../estado
 import { mostrarMensagemErro } from '../ui/mensagem.js';
 import { dinheiro, numeroPainel, dataBr } from '../ui/formato.js';
 import { $, esc, toast, abrirModal, fecharModal, adiar } from './comum.js';
+import { linkDoVendedor } from '../estado/vendedor-link.js';
 import { montarEditorSecoes } from './adminsecoes.js';
 import { carregarExibicao, codigosAtivosPublicos, esquecerAtivosPublicos, codigosOcultos, sinonimos as sinonimosPortal, categorias, registro, nomeExibicao, categoriaExibicao, codigosDaCategoria, aplicarLocal, definirCategoriasLocal, secoesDe, secoesDoProduto } from '../catalogo/exibicao.js';
 import { nomeEcommerce, categoriaPeloNome } from '../catalogo/nomes.js';
@@ -80,7 +81,7 @@ function usuarioLembrado() { try { return ehAppInstalado() ? localStorage.getIte
 function lembrarUsuario(u) { try { if (ehAppInstalado() && u) localStorage.setItem(CHAVE_OP_USU, u); } catch { /* sem armazenamento */ } }
 
 function encerrarOperador(mensagem) {
-  gestor = null; perms = null; permsCarregando = null; estoqueOk = false; estoqueAlertas = null; estoqueLendo = false; estoqueVerificado = false;
+  gestor = null; perms = null; permsCarregando = null; estoqueOk = false; estoqueAlertas = null; estoqueLendo = false; estoqueVerificado = false; linksVend = null;
   op.token = null; op.expira = 0; op.aviso = mensagem || null;
   guardarOp();
   document.body.classList.remove('g360-op');
@@ -1298,7 +1299,7 @@ function pintarCadastros() {
     + (L.length ? L.map((k) => `<div class="crow2" data-id="${esc(k.id)}">
       <div class="nm"><b>${esc(k.fantasia || k.razao_social)}</b><small>${esc(fmtDoc(k.documento))} · ${esc(k.razao_social)}</small>
         <small>IE: ${esc(k.inscricao_estadual || 'não informada')}${k.email ? ` · ${esc(k.email)}` : ''}</small>
-        <small>${k.segmento ? `<b style="color:var(--lima)">${esc(k.segmento)}</b> · ` : ''}${esc(k.origem || (k.criado_por === 'equipe' ? 'Cadastrado pela equipe' : 'Quero ser cliente'))}${k.whats ? ` · ${esc(fmtTel(k.whats))}` : ''}${k.vendedor ? ` · Vendedor: ${esc(k.vendedor)}` : ''}</small>
+        <small>${k.segmento ? `<b style="color:var(--lima)">${esc(k.segmento)}</b> · ` : ''}${esc(k.origem || (k.criado_por === 'equipe' ? 'Cadastrado pela equipe' : 'Quero ser cliente'))}${k.whats ? ` · ${esc(fmtTel(k.whats))}` : ''}${k.vendedor ? ` · Vendedor: ${esc(k.vendedor)}${k.vendedor_codigo ? ' (veio pelo link dele)' : ''}` : ''}</small>
         ${htmlIndicado(k)}
         ${k.observacao_equipe ? `<small>Obs.: ${esc(k.observacao_equipe)}</small>` : ''}
         ${htmlAuto(k)}</div>
@@ -1531,7 +1532,9 @@ async function novoClienteG360(k) {
     token: () => op.token,
     aoSessaoEncerrada: (e) => encerrarOperador(e.message),
     // Indicado por um executivo com vendedor no G360: o cliente nasce com esse vendedor.
-    vendedorSugerido: exe?.vendedor_g360 ? { id: Number(exe.vendedor_g360), nome: exe.vendedor_nome || '', executivo: exe.nome } : null,
+    // Sem executivo, veio pelo link de um vendedor (?v=): sugere esse vendedor.
+    vendedorSugerido: exe?.vendedor_g360 ? { id: Number(exe.vendedor_g360), nome: exe.vendedor_nome || '', executivo: exe.nome }
+      : k.vendedor_codigo ? { id: Number(k.vendedor_codigo), nome: k.vendedor || '', link: true } : null,
     // Cliente novo no G360: o vínculo com o executivo fica ativo (começa a contar o prazo).
     // Já era cliente no G360 (existente): o executivo indicado fica "sem comissão" (regra "só clientes novos").
     vincular: async (codigo, { existente = false } = {}) => {
@@ -2249,8 +2252,10 @@ async function desenharInicio() {
   alvo.innerHTML = `${nCards.length ? `<h3 class="eq-tit eq-pend-t">Pendências</h3><div class="eq-cards eq-pend">${nCards.join('')}</div>` : ''}
     <div class="eq-linha">${vendasOk ? '<button class="eq-vendas" data-ir="vendas" id="iniVendas"><div class="eqv-l"><b>📊 Vendas pelo portal · últimos 7 dias</b><span class="eqv-ir">Ver painel ›</span></div><div class="eqv-n"><div><b>…</b><small>vendas</small></div></div></button>' : ''}
     ${pode('visita') ? '<button class="eq-visita" data-ir="visita"><span class="ic2">➕</span><span><b>Preparar cliente (visita)</b><small>Cadastre, monte a lista e combine os preços</small></span></button>' : ''}</div>
+    <div id="iniLinks"></div>
     <h3 class="eq-tit eq-todas-t">Todas as áreas</h3>${gradeAreas(AREAS.slice(1))}`;
   ligarGrade(alvo);
+  linksVendedorInicio();
   if (vendasOk) resumoVendasInicio();
   // Contagens atualizadas (sem travar a tela).
   const antes = `${nNeg}|${nCad}`;
@@ -2261,6 +2266,30 @@ async function desenharInicio() {
   atualizarContadoresEq();
   const depois = `${Array.isArray(negs) ? negs.filter((n) => n.status === 'aberta').length : null}|${Array.isArray(cadastros) ? cadastros.filter((k) => k.status === 'pendente').length : null}`;
   if (aba === 'ini' && antes !== depois) desenharInicio();
+}
+
+/* Link de indicação do vendedor (?v=<código no G360>): quem se cadastra por ele já chega na carteira do vendedor.
+   O vendedor vê o dele; o administrador do painel vê os de todos. Não gera comissão. */
+let linksVend = null;
+async function linksVendedorInicio() {
+  const pintar = (d) => {
+    const el = $('iniLinks'); if (!el) return;
+    const linha = (v) => `<div class="lk-v"><div><b>${esc(v.nome)}</b><small>${esc(linkDoVendedor(v.codigo))}</small></div>
+      <div class="lk-bt"><button type="button" class="tool" data-lk-copiar="${Number(v.codigo)}">Copiar</button>${navigator.share ? `<button type="button" class="tool" data-lk-enviar="${Number(v.codigo)}">Enviar</button>` : ''}</div></div>`;
+    const meus = d.meus || []; const outros = (d.todos || []).filter((t) => !meus.some((m) => m.codigo === t.codigo));
+    if (!meus.length && !outros.length) { el.innerHTML = ''; return; }
+    el.innerHTML = `<div class="lk-box">${meus.length ? `<h3 class="eq-tit">🔗 ${meus.length > 1 ? 'Seus links' : 'Seu link'} de indicação</h3><p class="hint">Mande para quem ainda não é cliente: quem se cadastrar por ele já entra na sua carteira.</p>${meus.map(linha).join('')}` : ''}
+      ${outros.length ? `<details ${meus.length ? '' : 'open'}><summary>🔗 Links de indicação dos vendedores</summary><p class="hint">Quem se cadastrar pelo link já entra na carteira do vendedor (se ainda não tiver um). Não gera comissão.</p>${outros.map(linha).join('')}</details>` : ''}</div>`;
+    el.querySelectorAll('[data-lk-copiar]').forEach((b) => b.addEventListener('click', async () => {
+      const u = linkDoVendedor(b.dataset.lkCopiar);
+      try { await navigator.clipboard.writeText(u); toast('Link copiado'); } catch { toast(u); }
+    }));
+    el.querySelectorAll('[data-lk-enviar]').forEach((b) => b.addEventListener('click', () => {
+      navigator.share({ title: 'Portal B2B Souza Ribeiro', text: 'Faça seu cadastro no portal de compras da Souza Ribeiro:', url: linkDoVendedor(b.dataset.lkEnviar) }).catch(() => {});
+    }));
+  };
+  if (linksVend) { pintar(linksVend); return; }
+  try { const r = await chamarPermissoes(op.token, 'links_vendedor'); linksVend = { meus: r.meus || [], todos: r.todos || [] }; pintar(linksVend); } catch { /* sem links: o Início segue */ }
 }
 
 function desenharMais() {

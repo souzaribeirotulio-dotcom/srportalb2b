@@ -9,6 +9,8 @@
    - {"acao":"salvar","codigo":N,"permissoes":[...]} → grava as permissões de N
    - {"acao":"pre_salvar","usuario":"LOGIN","permissoes":[...]} → libera antes do primeiro acesso
    - {"acao":"pre_remover","usuario":"LOGIN"}
+   - {"acao":"links_vendedor"} → { meus, todos }: link de indicação (?v=<código do vendedor no G360>). O vendedor
+     vê o dele (carteira do operadores/me); quem gerencia as permissões vê os de todos (lista de vendedores do painel).
    Quem entra pela primeira vez não vê nada (padrão vazio), a não ser que já tenha sido cadastrado antes. */
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 
@@ -44,7 +46,8 @@ Deno.serve(async (req) => {
     const me = await fetch(`${API}/b2b/v1/lojas/${LOJA}/operadores/me`, { headers: { Authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(8000) });
     if (me.status === 401) return res(401, { mensagem: "Sua sessão do painel terminou. Entre novamente." });
     if (me.status !== 200) return res(503, { mensagem: "Não foi possível conferir a sessão. Tente de novo." });
-    const o = (await me.json())?.dados?.operador;
+    const me_dados = (await me.json())?.dados;
+    const o = me_dados?.operador;
     if (!Number.isSafeInteger(o?.codigo)) return res(503, { mensagem: "Não foi possível conferir a sessão. Tente de novo." });
     const codigo = o.codigo as number;
     const usuarioOp = String(o.usuario ?? "").trim().toUpperCase().slice(0, 60);
@@ -63,6 +66,30 @@ Deno.serve(async (req) => {
     const minhas: string[] = ef || [];
 
     if (corpo.acao === "minhas") return res(200, { permissoes: minhas, codigo, nome: o.nome ?? o.usuario ?? "" });
+
+    if (corpo.acao === "links_vendedor") {
+      const normal = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+      const rotulo = (n: string) => n.toLowerCase().replace(/(^|[\s(])\p{L}/gu, (x) => x.toUpperCase());
+      const carteira = (Array.isArray(me_dados?.carteira?.vendedores) ? me_dados.carteira.vendedores : []) as Array<{ codigo?: unknown; nome?: unknown }>;
+      const { data, error } = await admin.from("portal_cliente_vendedor").select("vendedor_codigo, vendedor_nome").eq("loja", LOJA).gt("vendedor_codigo", 0).limit(10000);
+      if (error) throw error;
+      const nomes = new Map<number, string>();
+      for (const r of data ?? []) if (!nomes.has(Number(r.vendedor_codigo)) && r.vendedor_nome) nomes.set(Number(r.vendedor_codigo), String(r.vendedor_nome));
+      const meus = carteira.map((v) => Number(v.codigo)).filter((c) => Number.isSafeInteger(c) && c > 0)
+        .map((c) => ({ codigo: c, nome: rotulo(nomes.get(c) ?? String(carteira.find((v) => Number(v.codigo) === c)?.nome ?? `Vendedor ${c}`)) }));
+      let todos: { codigo: number; nome: string }[] = [];
+      if (minhas.includes("permissoes")) {
+        const { data: pv } = await admin.from("portal_vendedores").select("nome").eq("loja", LOJA).order("ordem");
+        const lista = [...nomes.entries()];
+        for (const v of pv ?? []) {
+          const n = normal(String(v.nome)); const p1 = n.split(" ")[0];
+          const achado = lista.find(([, x]) => normal(x) === n) ?? lista.find(([, x]) => normal(x).split(" ")[0] === p1);
+          if (achado && !todos.some((t) => t.codigo === achado[0])) todos.push({ codigo: achado[0], nome: String(v.nome) });
+        }
+        if (!todos.length) todos = lista.map(([c, x]) => ({ codigo: c, nome: rotulo(x) }));
+      }
+      return res(200, { meus, todos });
+    }
 
     if (!minhas.includes("permissoes")) return res(403, { mensagem: "Só quem gerencia as permissões pode ver esta tela." });
 

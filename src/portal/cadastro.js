@@ -6,6 +6,7 @@
    CNPJ e CEP preenchem os campos por consultas públicas (BrasilAPI e ViaCEP).
    ===================================================================== */
 import { codigoExecutivoGuardado } from '../estado/executivo.js';
+import { vendedorDoLink } from '../estado/vendedor-link.js';
 import { supabaseComprador, LOJA } from '../api/supabase.js';
 import { cadastroAutomatico } from '../api/cadastroauto.js';
 import { guardarDocCadastro } from '../estado/doccadastro.js';
@@ -362,6 +363,7 @@ export function abrirCadastro(ctx, { jaCliente = false } = {}) {
       whats: fone(v('kWhats')), telefone: v('kTel') ? fone(v('kTel')) : '', email: v('kEmail').toLowerCase(), cep: v('kCep'), logradouro: v('kRua'), numero: v('kNum'),
       complemento: v('kComp'), bairro: v('kBairro'), cidade: v('kCidade'), uf: $('kUf').value, origem: jaCliente ? ORIGEM_JA_CLIENTE : $('kOrigem').value, segmento: $('kSeg').value,
       executivo: $('kOrigem').value !== ORIGEM_EXECUTIVO ? '' : String($('kExec').value || '').toUpperCase().replace(/[^A-Z0-9]/g, ''),
+      vendedor_codigo: vendedorDoLink(), // link do vendedor (?v=): o servidor confere o código
       aceita_whatsapp: true, // decisão da Souza Ribeiro (25/11/2026): todo cadastro do portal entra no remarketing; sai pela lista "Não mandar mais"
     };
     const sb = supabaseComprador();
