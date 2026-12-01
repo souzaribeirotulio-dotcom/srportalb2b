@@ -9,7 +9,7 @@ import { indexar, definirSinonimos } from './busca.js';
 
 const estado = { carregado: false, carregando: null, porCodigo: new Map(), porId: new Map(), categorias: [], secoes: [] };
 
-export const CATEGORIAS_PADRAO = ['Limpeza', 'Descartáveis', 'Embalagens', 'Copa & Alimentos', 'Higiene', 'Utensílios & EPI', 'Papelaria', 'Outros'];
+export const CATEGORIAS_PADRAO = ['Limpeza', 'Coleta de Resíduos', 'Descartáveis', 'Embalagens', 'Copa & Alimentos', 'Higiene', 'Utensílios & EPI', 'Papelaria', 'Outros'];
 
 /* Cópia local da lista (nomes, categorias, sinônimos e configuração): da segunda visita em diante o catálogo
    aparece na hora com ela, e a lista nova chega por trás. São dados públicos do catálogo, nada do comprador. */

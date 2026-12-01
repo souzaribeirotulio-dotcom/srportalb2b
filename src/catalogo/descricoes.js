@@ -112,6 +112,7 @@ const REGRAS = [
 
 const POR_CATEGORIA = {
   'Limpeza': 'Produto de limpeza para a conservação de ambientes em empresas, condomínios e estabelecimentos comerciais.',
+  'Coleta de Resíduos': 'Para coletar, separar e descartar o lixo da empresa: sacos, lixeiras, contentores e coletores.',
   'Copa & Alimentos': 'Item de copa e alimentação para empresas, restaurantes e estabelecimentos comerciais.',
   'Descartáveis': 'Descartável prático para servir, embalar e entregar em restaurantes, lanchonetes, delivery e eventos.',
   'Embalagens': 'Embalagem para acondicionar, proteger e transportar produtos no comércio e na indústria.',
