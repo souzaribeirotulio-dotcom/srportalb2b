@@ -15,9 +15,13 @@ function dispensadoRecente() {
 }
 function dispensar() { try { localStorage.setItem(CHAVE, String(Date.now())); } catch { /* sem armazenamento */ } }
 
+// Convite desligado (decisão da Souza Ribeiro em 02/12/2026: "não quero isso por enquanto").
+// Para voltar, troque para true. A opção de ativar em "Minha conta" continua lá.
+const CONVITE_LIGADO = false;
+
 /** true quando vale convidar agora. */
 export async function podeConvidar() {
-  if (dispensadoRecente()) return false;
+  if (!CONVITE_LIGADO || dispensadoRecente()) return false;
   return (await situacaoAvisos()) === 'desligado';
 }
 
