@@ -174,7 +174,7 @@ function desenharTopo() {
   document.querySelectorAll('.hb[data-v],.tabbar [data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === ctx.rota));
   const avisos = [];
   if (c?.compra_bloqueada) avisos.push('<div class="rv-aviso bad"><b>Compras bloqueadas.</b> Você pode consultar o catálogo, mas não pode enviar pedidos agora. Fale com o seu vendedor da Souza Ribeiro.</div>');
-  if (c && !sessao.supabaseOk && !vinculoEmAndamento()) avisos.push('<div class="rv-aviso">A Minha Lista está indisponível no momento. O resto do portal funciona normalmente.</div>');
+  if (c && !sessao.supabaseOk && !vinculoEmAndamento()) avisos.push('<div class="rv-aviso">Os Produtos recorrentes estão indisponíveis no momento. O resto do portal funciona normalmente.</div>');
   if (!c && sessao.falhaRestaurar) avisos.push('<div class="rv-aviso bad"><b>Não conseguimos confirmar o seu login agora.</b> O servidor demorou a responder; você continua conectado. <button type="button" class="link-aviso" id="avRestaurar">Tentar de novo</button></div>');
   $('g360Avisos').innerHTML = avisos.join('');
   $('avRestaurar')?.addEventListener('click', () => location.reload());
@@ -202,7 +202,7 @@ export function mostrarLoja(contexto, rota, params = [], estado = {}) {
   if (rota !== 'cat') document.body.classList.remove('com-dep');
   desenharTopo();
   if (sessao.ativa) prepararLimiteOferta().then(() => { if ($('drawer')?.classList.contains('open')) desenharCarrinho(); }).catch(() => {});
-  atualizarCarrinhoGuardado(); // F5 em qualquer página (Minha Lista, Pedidos…): carrinho guardado ganha preço e foto do momento
+  atualizarCarrinhoGuardado(); // F5 em qualquer página (Produtos recorrentes, Pedidos…): carrinho guardado ganha preço e foto do momento
   window.scrollTo(0, 0);
   if (estado.aviso === 'sessao_encerrada' || estado.aviso === 'entre') {
     abrirLogin(null, estado.aviso === 'entre' ? 'Entre para continuar.' : (estado.mensagem || 'Sua sessão terminou. Entre novamente.'));
@@ -911,7 +911,7 @@ function abrirDetalheLoja(p, aoMudarLista) {
     aoFavoritar: async (prod, estava) => {
       if (estava) await removerDaLista(prod.id); else await incluirNaLista(prod.id);
       aoMudarLista?.(!estava);
-      toast(estava ? 'Removido da Minha Lista' : 'Adicionado à Minha Lista ⭐');
+      toast(estava ? 'Removido dos Produtos recorrentes' : 'Adicionado aos Produtos recorrentes 🔁');
       return !estava;
     },
     aoClip: clip ? () => ctx.ir('/clips', { clip: clip.id }) : null,
@@ -925,7 +925,7 @@ function opcoesClips() {
     exigirLogin,
     abrirDetalhe: (p) => abrirDetalheLoja(p),
     naLista: (p) => { const l = idsCarregados(); return l ? l.has(Number(p.id)) : null; },
-    alternarLista: async (p) => { const l = idsCarregados(); const estava = l?.has(Number(p.id)); if (estava) await removerDaLista(p.id); else await incluirNaLista(p.id); toast(estava ? 'Removido da Minha Lista' : 'Adicionado à Minha Lista ⭐'); return !estava; },
+    alternarLista: async (p) => { const l = idsCarregados(); const estava = l?.has(Number(p.id)); if (estava) await removerDaLista(p.id); else await incluirNaLista(p.id); toast(estava ? 'Removido dos Produtos recorrentes' : 'Adicionado aos Produtos recorrentes 🔁'); return !estava; },
   };
 }
 
@@ -964,7 +964,7 @@ async function cliqueCartao(e) {
   if (!e.target.closest('.fav') && (e.target.closest('.img') || e.target.closest('.name'))) {
     abrirDetalheLoja(p, (agora) => {
       const f = card.querySelector('.fav');
-      if (f) { f.classList.toggle('on', agora); f.setAttribute('aria-pressed', String(agora)); f.textContent = agora ? '⭐ Na lista' : '☆ Lista'; }
+      if (f) { f.classList.toggle('on', agora); f.setAttribute('aria-pressed', String(agora)); f.textContent = agora ? '✓ Recorrente' : '+ Recorrente'; }
     });
     return;
   }
@@ -975,8 +975,8 @@ async function cliqueCartao(e) {
     try {
       if (estava) await removerDaLista(p.id); else await incluirNaLista(p.id);
       fav.classList.toggle('on', !estava); fav.setAttribute('aria-pressed', String(!estava));
-      fav.textContent = estava ? '☆ Lista' : '⭐ Na lista';
-      toast(estava ? 'Removido da Minha Lista' : 'Adicionado à Minha Lista ⭐');
+      fav.textContent = estava ? '+ Recorrente' : '✓ Recorrente';
+      toast(estava ? 'Removido dos Produtos recorrentes' : 'Adicionado aos Produtos recorrentes 🔁');
     } catch (err) { toast(err.message); } finally { fav.disabled = false; }
   }
 }

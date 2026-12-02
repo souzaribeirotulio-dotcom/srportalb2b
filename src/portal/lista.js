@@ -25,7 +25,7 @@ let LQ = new Map();   // produto_id → quantidade (texto com vírgula)
 let LU = new Map();   // produto_id → unidade escolhida ('' = base)
 let preencherDepois = null; // itens de um pedido para "Comprar de novo"
 let linhas = [];
-let LBUSCA = ''; // texto da busca dentro da Minha Lista (fica enquanto a pessoa está na tela)
+let LBUSCA = ''; // texto da busca dentro dos Produtos recorrentes (fica enquanto a pessoa está na tela)
 
 export function limparListaTela() { LQ = new Map(); LU = new Map(); preencherDepois = null; linhas = []; LBUSCA = ''; }
 
@@ -41,16 +41,16 @@ export async function desenharMinhaLista(ctx) {
   const painel = $('lPanel');
   $('lSub').textContent = 'Os produtos que você salvou, com o preço de agora. Informe as quantidades e faça o pedido em segundos.';
   $('lRep').onclick = () => repetirUltimo(ctx);
-  painel.innerHTML = '<div class="empty2">Carregando a sua lista…</div>';
+  painel.innerHTML = '<div class="empty2">Carregando os seus produtos recorrentes…</div>';
   let salvos = new Set(); let avisoLista = '';
-  try { salvos = new Set(await carregarIds()); } catch (e) { avisoLista = e instanceof ErroLista ? e.message : 'A Minha Lista está indisponível no momento.'; }
+  try { salvos = new Set(await carregarIds()); } catch (e) { avisoLista = e instanceof ErroLista ? e.message : 'Os Produtos recorrentes estão indisponíveis no momento.'; }
   let hist = { produtos: [] };
   try { hist = await consultarHistoricoCompras(sessao.token, 6); } catch (e) { if (e.status === 401) return; }
   const compras = new Map((hist.produtos || []).map((h) => [Number(h.produto_id), h]));
   const extras = (preencherDepois || []).map((i) => Number(i.produto_id));
   const ids = [...new Set([...salvos, ...extras])];
   const vazia = (extra = '') => {
-    painel.innerHTML = `${avisoLista ? `<div class="rv-aviso bad" style="margin:12px">${esc(avisoLista)}</div>` : ''}<div class="empty2">Sua lista está vazia. No catálogo, toque em ☆ Lista nos produtos que você compra sempre.${extra}<br><button type="button" class="btn pri" id="lCat" style="margin-top:14px">Ir para o catálogo</button></div>`;
+    painel.innerHTML = `${avisoLista ? `<div class="rv-aviso bad" style="margin:12px">${esc(avisoLista)}</div>` : ''}<div class="empty2">Sua lista está vazia. No catálogo, toque em + Recorrente nos produtos que você compra sempre.${extra}<br><button type="button" class="btn pri" id="lCat" style="margin-top:14px">Ir para o catálogo</button></div>`;
     $('lCat').onclick = () => ctx.ir('/catalogo');
   };
   if (!ids.length) { vazia(); return; }
@@ -79,17 +79,17 @@ export async function desenharMinhaLista(ctx) {
   const noPortal = (p) => !!p && !oculto(p) && (!ativos || ativos.has(String(p.codigo)));
   const escondidos = ids.filter((id) => salvos.has(id) && !noPortal(achados.get(id))).length;
   const um = escondidos === 1;
-  const avisoEsc = escondidos ? `<div class="rv-aviso" style="margin:12px">${um ? '1 produto da sua lista está indisponível' : `${escondidos} produtos da sua lista estão indisponíveis`} no momento. Assim que ${um ? 'voltar, ele aparece' : 'voltarem, eles aparecem'} aqui de novo.</div>` : '';
+  const avisoEsc = escondidos ? `<div class="rv-aviso" style="margin:12px">${um ? '1 produto dos seus produtos recorrentes está indisponível' : `${escondidos} produtos dos seus produtos recorrentes estão indisponíveis`} no momento. Assim que ${um ? 'voltar, ele aparece' : 'voltarem, eles aparecem'} aqui de novo.</div>` : '';
   linhas = ids.filter((id) => noPortal(achados.get(id))).map((id) => ({ id, p: achados.get(id), salvo: salvos.has(id), compra: compras.get(id) }))
     .sort((a, b) => String(a.p?.nome || 'zz').localeCompare(String(b.p?.nome || 'zz'), 'pt'));
   if (!linhas.length) { vazia(escondidos ? `<br><small>${um ? '1 produto salvo está indisponível' : `${escondidos} produtos salvos estão indisponíveis`} no momento e volta${um ? '' : 'm'} a aparecer aqui quando estiver${um ? '' : 'em'} disponíve${um ? 'l' : 'is'}.</small>` : ''); if (salvos.size) ligarEsvaziar(ctx, salvos.size); return; }
   painel.innerHTML = `${avisoLista ? `<div class="rv-aviso bad" style="margin:12px">${esc(avisoLista)}</div>` : ''}${avisoEsc}
-    ${linhas.length > 1 ? `<div class="lbusca"><input id="lQ" type="search" enterkeyhint="search" autocomplete="off" placeholder="Buscar na minha lista (nome, marca ou código)" aria-label="Buscar na minha lista" value="${esc(LBUSCA)}"><span id="lQn" class="hint"></span></div>` : ''}
+    ${linhas.length > 1 ? `<div class="lbusca"><input id="lQ" type="search" enterkeyhint="search" autocomplete="off" placeholder="Buscar nos produtos recorrentes (nome, marca ou código)" aria-label="Buscar nos produtos recorrentes" value="${esc(LBUSCA)}"><span id="lQn" class="hint"></span></div>` : ''}
     <div class="lrow h"><div></div><div>Produto</div><div>Histórico</div><div>Preço</div><div>Quantidade</div><div style="text-align:right">Subtotal</div></div>
     ${linhas.map(htmlLinha).join('')}
     <div id="lQvazio" class="lvazio" hidden></div>
     <div class="sticky"><div class="tt"><span id="lN"></span> Total estimado:<b id="lT"></b></div>
-      ${salvos.size ? '<button type="button" class="btn out" id="lEsv" title="Tira todos os produtos da sua lista">Esvaziar minha lista</button>' : ''}<button type="button" class="btn out" id="lClr" title="Apaga só as quantidades digitadas">Limpar quantidades</button><button type="button" class="btn out" id="lAdd">Adicionar ao carrinho</button><button type="button" class="btn pri" id="lBuy">Fechar pedido agora</button></div>`;
+      ${salvos.size ? '<button type="button" class="btn out" id="lEsv" title="Tira todos os produtos dos seus produtos recorrentes">Esvaziar a lista</button>' : ''}<button type="button" class="btn out" id="lClr" title="Apaga só as quantidades digitadas">Limpar quantidades</button><button type="button" class="btn out" id="lAdd">Adicionar ao carrinho</button><button type="button" class="btn pri" id="lBuy">Fechar pedido agora</button></div>`;
   medirBarra(painel.querySelector('.sticky'));
   ligarFotos(painel);
   atualizarTotais();
@@ -120,21 +120,21 @@ function filtrarLista() {
   });
   const n = $('lQn'); if (n) n.textContent = termos.length ? `${vistos} de ${linhas.length}` : '';
   const v = $('lQvazio');
-  if (v) { v.hidden = !(termos.length && !vistos); v.innerHTML = termos.length && !vistos ? `Nenhum produto da sua lista tem “${esc(LBUSCA.trim())}”. <button type="button" class="btn out" data-lqlimpar>Limpar busca</button>` : ''; }
+  if (v) { v.hidden = !(termos.length && !vistos); v.innerHTML = termos.length && !vistos ? `Nenhum produto dos seus produtos recorrentes tem “${esc(LBUSCA.trim())}”. <button type="button" class="btn out" data-lqlimpar>Limpar busca</button>` : ''; }
 }
 
 /** "Esvaziar minha lista": confirma no segundo clique e apaga todos os produtos salvos. */
 function ligarEsvaziar(ctx, total) {
   let b = $('lEsv');
   if (!b) {
-    $('lPanel').insertAdjacentHTML('beforeend', '<div style="text-align:center;padding:0 0 18px"><button type="button" class="btn out" id="lEsv">Esvaziar minha lista</button></div>');
+    $('lPanel').insertAdjacentHTML('beforeend', '<div style="text-align:center;padding:0 0 18px"><button type="button" class="btn out" id="lEsv">Esvaziar a lista</button></div>');
     b = $('lEsv');
   }
   b.onclick = async () => {
-    if (b.dataset.confirmar !== '1') { b.dataset.confirmar = '1'; b.textContent = `Tirar ${total} produto${total === 1 ? '' : 's'}? Clique de novo`; setTimeout(() => { if (b.isConnected && !b.disabled) { b.dataset.confirmar = ''; b.textContent = 'Esvaziar minha lista'; } }, 5000); return; }
+    if (b.dataset.confirmar !== '1') { b.dataset.confirmar = '1'; b.textContent = `Tirar ${total} produto${total === 1 ? '' : 's'}? Clique de novo`; setTimeout(() => { if (b.isConnected && !b.disabled) { b.dataset.confirmar = ''; b.textContent = 'Esvaziar a lista'; } }, 5000); return; }
     b.disabled = true; b.textContent = 'Esvaziando…';
     try { await esvaziarLista(); LQ = new Map(); LU = new Map(); toast('Sua lista foi esvaziada'); desenharMinhaLista(ctx); }
-    catch (err) { b.disabled = false; b.dataset.confirmar = ''; b.textContent = 'Esvaziar minha lista'; toast(err.message); }
+    catch (err) { b.disabled = false; b.dataset.confirmar = ''; b.textContent = 'Esvaziar a lista'; toast(err.message); }
   };
 }
 
@@ -192,7 +192,7 @@ async function cliqueLinha(e, ctx) {
   const r = e.target.closest('.lrow[data-id], .lrow[data-fora]'); if (!r) return;
   if (e.target.closest('[data-rm]')) {
     const id = Number(r.dataset.id || r.dataset.fora);
-    try { await removerDaLista(id); toast('Removido da Minha Lista'); desenharMinhaLista(ctx); } catch (err) { toast(err.message); }
+    try { await removerDaLista(id); toast('Removido dos Produtos recorrentes'); desenharMinhaLista(ctx); } catch (err) { toast(err.message); }
     return;
   }
   if (!r.dataset.id) return;

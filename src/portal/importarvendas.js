@@ -95,9 +95,9 @@ export function abrirImportarVendas(o) {
       <div class="row" style="align-items:flex-end;gap:12px;margin-top:10px;flex-wrap:wrap">
         <label class="hint" style="margin:0">De <input type="date" id="ivIni" value="${hoje}"></label>
         <label class="hint" style="margin:0">Até <input type="date" id="ivFim" value="${f.toISOString().slice(0, 10)}" min="${hoje}"></label>
-        <label class="isen"><input type="checkbox" id="ivLista" checked> Adicionar à Minha Lista</label>
+        <label class="isen"><input type="checkbox" id="ivLista" checked> Adicionar aos Produtos recorrentes</label>
         <label class="isen"><input type="checkbox" id="ivCong" checked> Congelar o preço</label>
-        <button class="btn pri" id="ivGravar" type="button" style="margin-left:auto">Adicionar à Minha Lista e congelar</button></div>
+        <button class="btn pri" id="ivGravar" type="button" style="margin-left:auto">Adicionar aos Produtos recorrentes e congelar</button></div>
       <div id="ivRes" aria-live="polite"></div>`);
     const pintar = () => {
       $('ivLinhas').innerHTML = linhas.map((l, i) => {
@@ -134,7 +134,7 @@ export function abrirImportarVendas(o) {
       const inicio = $('ivIni').value; const fim = $('ivFim').value;
       const congelar = $('ivCong').checked; const naLista = $('ivLista').checked;
       const res = $('ivRes'); res.innerHTML = '';
-      if (!congelar && !naLista) { res.innerHTML = '<div class="okmsg bad">Marque "Adicionar à Minha Lista" ou "Congelar o preço".</div>'; return; }
+      if (!congelar && !naLista) { res.innerHTML = '<div class="okmsg bad">Marque "Adicionar aos Produtos recorrentes" ou "Congelar o preço".</div>'; return; }
       if (congelar && (!inicio || !fim || fim < inicio)) { res.innerHTML = '<div class="okmsg bad">A data final precisa ser igual ou depois da inicial.</div>'; return; }
       const fila = linhas.filter((l) => l.marcado && l.resultado !== 'ok' && l.p);
       const ruins = fila.filter((l) => congelar && !valorPreco(valorTela(l.valor)));
@@ -159,11 +159,11 @@ export function abrirImportarVendas(o) {
       if (naLista) {
         const ids = [...new Set(fila.filter((l) => l.resultado === 'ok' || !congelar).filter((l) => { const dentro = o.noPortal(l.p); if (!dentro) foraPortal++; return dentro; }).map((l) => Number(l.p.id)))];
         try { if (ids.length) { o.aoMudarLista?.((await o.painel('lista_incluir', { comprador: Number(o.cliente.codigo), produto_ids: ids })).dados); naListaN = ids.length; } }
-        catch (e) { res.innerHTML = `<div class="rv-aviso bad">Os preços foram gravados, mas a Minha Lista não: ${esc(e.message)}</div>`; }
+        catch (e) { res.innerHTML = `<div class="rv-aviso bad">Os preços foram gravados, mas os Produtos recorrentes não: ${esc(e.message)}</div>`; }
       }
       pintar();
-      b.textContent = 'Adicionar à Minha Lista e congelar';
-      res.insertAdjacentHTML('beforeend', `<div class="${falhas ? 'rv-aviso' : 'okmsg'}">${congelar ? `${ok} preço${ok === 1 ? '' : 's'} congelado${ok === 1 ? '' : 's'} no G360` : 'Preços não alterados'}${naLista ? ` · ${naListaN} produto${naListaN === 1 ? '' : 's'} na Minha Lista` : ''}${foraPortal ? ` · ${foraPortal} fora do portal não entraram na lista` : ''}${falhas ? ` · <b>${falhas} com erro</b> (veja a coluna Situação)` : ''}.</div>`);
+      b.textContent = 'Adicionar aos Produtos recorrentes e congelar';
+      res.insertAdjacentHTML('beforeend', `<div class="${falhas ? 'rv-aviso' : 'okmsg'}">${congelar ? `${ok} preço${ok === 1 ? '' : 's'} congelado${ok === 1 ? '' : 's'} no G360` : 'Preços não alterados'}${naLista ? ` · ${naListaN} produto${naListaN === 1 ? '' : 's'} nos Produtos recorrentes` : ''}${foraPortal ? ` · ${foraPortal} fora do portal não entraram na lista` : ''}${falhas ? ` · <b>${falhas} com erro</b> (veja a coluna Situação)` : ''}.</div>`);
       toast(`${ok} preço${ok === 1 ? '' : 's'} congelado${ok === 1 ? '' : 's'} ✓`);
     }
   }

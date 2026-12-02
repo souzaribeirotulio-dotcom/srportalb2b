@@ -85,7 +85,7 @@ export function desenharPreCadastro(o) {
         ${l.length ? `<div class="hint" style="margin:6px 0 0">Preços do lote: <b style="color:var(--lima)">${grav.toLocaleString('pt-BR')} congelados no G360</b> · ${pend.toLocaleString('pt-BR')} pendentes${fora ? ` · ${fora.toLocaleString('pt-BR')} ficaram de fora (veja em ❄ Preços do cliente)` : ''}</div>` : ''}
         ${notaRecorte}
         ${adm ? `<label class="isen" style="margin-top:8px"><input type="checkbox" id="preTrava" ${st.cfg?.pre_conferir_contato ? 'checked' : ''}> No "Quero ser cliente", só criar a senha se o WhatsApp ou o e-mail digitado for o da ficha no G360</label>` : ''}
-        <div class="hint" style="margin:2px 0 0">Quem está nesta lista cria a senha no próprio formulário ("Quero ser cliente" ou "Pedir acesso") e já entra vendo a Minha Lista e os preços dele, sem e-mail e sem aprovação.</div>
+        <div class="hint" style="margin:2px 0 0">Quem está nesta lista cria a senha no próprio formulário ("Quero ser cliente" ou "Pedir acesso") e já entra vendo a Produtos recorrentes e os preços dele, sem e-mail e sem aprovação.</div>
         <div id="preBox" aria-live="polite"></div></div>
       ${rec && st.aba === 'sem' ? `<div class="afil" style="padding:0 16px"><div class="search"><input id="preQ" type="search" placeholder="Buscar cliente sem vendedor (nome, código, CNPJ/CPF ou cidade)…" value="${esc(st.q)}" aria-label="Buscar cliente sem vendedor"></div></div><div id="preLinhas"></div>`
       : l.length ? `<div class="afil" style="padding:0 16px"><div class="search"><input id="preQ" type="search" placeholder="Buscar por nome, código, CNPJ/CPF, cidade ou vendedor…" value="${esc(st.q)}" aria-label="Buscar cliente da carteira"></div>
@@ -134,7 +134,7 @@ export function desenharPreCadastro(o) {
           <div class="sm sm2">${esc(c.comprador_codigo)}</div>
           <div class="sm"><b style="color:${cor}">${esc(rot)}</b>${c.ultimo_acesso ? `<small style="display:block">último acesso ${esc(new Date(c.ultimo_acesso).toLocaleDateString('pt-BR'))}</small>` : ''}${c.pedidos ? `<small style="display:block">${c.pedidos} pedido${c.pedidos === 1 ? '' : 's'} · ${esc(brl(c.valor))}</small>` : ''}</div>
           <div class="sm">${Number(c.itens_lista)} na lista<small style="display:block">❄ ${Number(c.cong_gravados)} congelados${Number(c.cong_pendentes) ? ` · ${Number(c.cong_pendentes)} pendentes` : ''}</small>${htmlCredito(c)}</div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="tool ab" data-fi type="button">📋 Ficha</button>${st.recorte ? '' : '<button class="tool ab" data-vd type="button">👤 Vendedor</button><button class="tool ab" data-lc type="button">💳 Limite</button>'}<button class="tool ab" data-ml type="button">⭐ Minha Lista</button><button class="tool ab" data-pr type="button">❄ Preços</button><button class="tool ab" data-pg type="button">💳 Pagamento</button></div></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="tool ab" data-fi type="button">📋 Ficha</button>${st.recorte ? '' : '<button class="tool ab" data-vd type="button">👤 Vendedor</button><button class="tool ab" data-lc type="button">💳 Limite</button>'}<button class="tool ab" data-ml type="button">🔁 Produtos recorrentes</button><button class="tool ab" data-pr type="button">❄ Preços</button><button class="tool ab" data-pg type="button">💳 Pagamento</button></div></div>
           <div data-det="${esc(c.comprador_codigo)}" hidden style="padding:0 16px 12px"></div>`;
       }).join('') : '<div class="empty2">Nenhum cliente com esse filtro.</div>')
       + (paginas > 1 ? `<div class="row" style="justify-content:center;gap:8px;padding:12px"><button class="tool" id="preAnt" ${st.pagina === 1 ? 'disabled' : ''}>‹ Anterior</button><span class="hint" style="margin:0">Página ${st.pagina} de ${paginas}</span><button class="tool" id="preProx" ${st.pagina === paginas ? 'disabled' : ''}>Próxima ›</button></div>` : '');
@@ -266,14 +266,14 @@ export function desenharPreCadastro(o) {
       <div id="preImpRes" aria-live="polite"></div></div>`;
     const arqs = { c: null, l: null };
     const ver = () => {
-      $('preArqs').innerHTML = [arqs.c ? `✓ ${arqs.c.linhas.length.toLocaleString('pt-BR')} clientes` : '', arqs.l ? `✓ ${arqs.l.linhas.length.toLocaleString('pt-BR')} itens de Minha Lista` : ''].filter(Boolean).join(' · ');
+      $('preArqs').innerHTML = [arqs.c ? `✓ ${arqs.c.linhas.length.toLocaleString('pt-BR')} clientes` : '', arqs.l ? `✓ ${arqs.l.linhas.length.toLocaleString('pt-BR')} itens de Produtos recorrentes` : ''].filter(Boolean).join(' · ');
       $('preImpOk').disabled = !(arqs.c && arqs.l);
     };
     const ler = (id, tipo, colunas) => $(id).addEventListener('change', async (e) => {
       const f2 = e.target.files?.[0]; e.target.value = ''; if (!f2) return;
       const linhas = lerCsv(await f2.text());
       const faltam = colunas.filter((k) => !(linhas[0] && k in linhas[0]));
-      if (!linhas.length || faltam.length) { $('preImpRes').innerHTML = `<div class="okmsg bad">Este não é o arquivo ${tipo === 'c' ? '1 (clientes)' : '2 (Minha Lista e preços)'}${faltam.length ? `: faltam as colunas ${esc(faltam.join(', '))}` : ''}.</div>`; return; }
+      if (!linhas.length || faltam.length) { $('preImpRes').innerHTML = `<div class="okmsg bad">Este não é o arquivo ${tipo === 'c' ? '1 (clientes)' : '2 (Produtos recorrentes e preços)'}${faltam.length ? `: faltam as colunas ${esc(faltam.join(', '))}` : ''}.</div>`; return; }
       $('preImpRes').innerHTML = ''; arqs[tipo] = { linhas }; ver();
     });
     ler('preArqC', 'c', ['cod_cliente', 'cliente', 'cnpj_cpf', 'cidade', 'ultima_compra']);
@@ -308,7 +308,7 @@ export function desenharPreCadastro(o) {
       toast('Lote importado ✓');
       box.innerHTML = ''; box.dataset.tipo = '';
       await carregar();
-      $('preBox').innerHTML = `<div class="okmsg">Importado: ${clientes.length.toLocaleString('pt-BR')} clientes e ${itens.length.toLocaleString('pt-BR')} itens de Minha Lista${semCliente ? ` (${semCliente} itens sem cliente no arquivo 1 ficaram de fora)` : ''}. Agora clique em "❄ Congelar no G360".</div>`;
+      $('preBox').innerHTML = `<div class="okmsg">Importado: ${clientes.length.toLocaleString('pt-BR')} clientes e ${itens.length.toLocaleString('pt-BR')} itens de Produtos recorrentes${semCliente ? ` (${semCliente} itens sem cliente no arquivo 1 ficaram de fora)` : ''}. Agora clique em "❄ Congelar no G360".</div>`;
     };
   }
 

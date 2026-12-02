@@ -93,7 +93,7 @@ function htmlCard(p) {
 
 function htmlLado(p) {
   const naLista = sessao.ativa ? opcoes.naLista?.(p) : null;
-  return `${naLista === null || naLista === undefined ? '' : `<div><button type="button" class="cbtn ${naLista ? 'on' : ''}" data-a="fav" aria-label="Minha Lista">★</button><small>Lista</small></div>`}
+  return `${naLista === null || naLista === undefined ? '' : `<div><button type="button" class="cbtn ${naLista ? 'on' : ''}" data-a="fav" aria-label="Produtos recorrentes">🔁</button><small>Recorrente</small></div>`}
         <div><button type="button" class="cbtn" data-a="ver" aria-label="Ver detalhes">👁</button><small>Detalhes</small></div>`;
 }
 

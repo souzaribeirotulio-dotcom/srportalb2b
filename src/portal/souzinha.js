@@ -45,13 +45,13 @@ export function iniciarSouzinha(ctx) {
       try {
         const id = porCodigo(cod)?.produto_id || (await produtoApi(cod))?.id;
         if (!id) { toast('Produto indisponível no seu catálogo.'); return; }
-        await incluirNaLista(Number(id)); toast('Adicionado à Minha Lista ⭐');
+        await incluirNaLista(Number(id)); toast('Adicionado aos Produtos recorrentes 🔁');
       } catch (e) { toast(e.message); }
     }),
     addMany: (cods) => ctx.exigirLogin(async () => {
       let n = 0;
       for (const c of cods) { const id = porCodigo(c)?.produto_id; if (id) { try { await incluirNaLista(Number(id)); n += 1; } catch { /* segue */ } } }
-      toast(n ? `${n} produto(s) adicionados à Minha Lista ⭐` : 'Não foi possível adicionar agora.');
+      toast(n ? `${n} produto(s) adicionados aos Produtos recorrentes 🔁` : 'Não foi possível adicionar agora.');
     }),
   };
   const s = document.createElement('script'); s.src = '/souzinha.js'; s.defer = true; document.body.appendChild(s);

@@ -187,7 +187,7 @@ with sync_playwright() as pw:
     sim = Sim(); sim.cenario['ponte'] = 'fora'
     n = N(pw, sim)
     n.entrar(UB, SB)
-    checar('Compras bloqueadas' in n.tc('#g360Avisos') and 'Minha Lista está indisponível' in n.tc('#g360Avisos'), 'avisos de bloqueio/ponte fora')
+    checar('Compras bloqueadas' in n.tc('#g360Avisos') and 'Produtos recorrentes estão indisponíveis' in n.tc('#g360Avisos'), 'avisos de bloqueio/ponte fora')
     checar(n.pg.locator('.card .fav').count() == 0, 'botão de lista sem Supabase')
     n.fechar()
     sim = Sim()
@@ -567,7 +567,7 @@ with sync_playwright() as pw:
     pg.fill('#cgP', '9,75'); pg.click('#cgAdd'); pg.wait_for_selector('#cgPanel .crow')
     inc = [x for x in sim.chamadas if x[0] == 'POST' and 'precos-congelados' in x[1]][-1][3]
     checar(inc['valor'] == '9.75' and inc['produto'] == 101 and inc['unidade_id'] is None, f'preço congelado: {inc}')
-    pg.wait_for_function("document.getElementById('toast').textContent.includes('Minha Lista')", timeout=5000)
+    pg.wait_for_function("document.getElementById('toast').textContent.includes('Produtos recorrentes')", timeout=5000)
     checar(any(101 in v_ for v_ in sim.lista.values()), f'preço congelado entra sozinho na Minha Lista do cliente: {sim.lista}')
     for v_ in sim.lista.values(): v_.clear()
     pg.click('#cgLista'); pg.wait_for_function("document.getElementById('cgLista').textContent.includes('✓')")

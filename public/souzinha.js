@@ -10,7 +10,7 @@ root.innerHTML=[
  '<section id="sz-panel" class="sz-panel" role="dialog" aria-label="Conversa com a Souzinha" aria-modal="false">',
  '<div class="sz-head"><span class="sz-avatar"><img src="/assets/souzinha-sac.svg" alt=""></span><div class="sz-head-txt"><strong>Souzinha</strong><small>Assistente virtual · Souza Ribeiro</small></div><button type="button" class="sz-close" aria-label="Fechar conversa">×</button></div>',
  '<div class="sz-messages" role="log" aria-live="polite" aria-relevant="additions text"></div>',
- '<div class="sz-actions" aria-label="Acessos rápidos"><button type="button" class="sz-chip sz-chip-human" data-sz="humano">🟢 WhatsApp humano</button><button type="button" class="sz-chip" data-sz="buscar">🔎 Buscar produto</button><button type="button" class="sz-chip" data-sz="lista">📋 Minha Lista</button><button type="button" class="sz-chip" data-sz="pedidos">🧾 Meus pedidos</button><button type="button" class="sz-chip" data-sz="relatorio">📊 Relatório de compras</button><button type="button" class="sz-chip" data-sz="ajuda">💬 Como comprar</button></div>',
+ '<div class="sz-actions" aria-label="Acessos rápidos"><button type="button" class="sz-chip sz-chip-human" data-sz="humano">🟢 WhatsApp humano</button><button type="button" class="sz-chip" data-sz="buscar">🔎 Buscar produto</button><button type="button" class="sz-chip" data-sz="lista">🔁 Produtos recorrentes</button><button type="button" class="sz-chip" data-sz="pedidos">🧾 Meus pedidos</button><button type="button" class="sz-chip" data-sz="relatorio">📊 Relatório de compras</button><button type="button" class="sz-chip" data-sz="ajuda">💬 Como comprar</button></div>',
  '<form class="sz-form"><input class="sz-input" type="text" maxlength="600" autocomplete="off" placeholder="Converse com a Souzinha..." aria-label="Escreva para a Souzinha"><button class="sz-send" type="submit" aria-label="Enviar mensagem">➤</button></form>',
  '<div class="sz-footnote">A Souzinha orienta sua compra. Preços e estoque são confirmados no portal.</div>',
  '</section>'
@@ -135,7 +135,7 @@ function productCards(codes){
   if(p.price){const price=document.createElement('b');price.className='sz-product-price';price.textContent=p.price;details.appendChild(price)}
   const actions=document.createElement('div');actions.className='sz-product-actions';
   actions.appendChild(makeButton('+ Carrinho',()=>{close();api.addCart(p.code)},'sz-product-buy'));
-  actions.appendChild(makeButton('☆ Minha Lista',()=>{close();api.addList(p.code)},'sz-product-save'));
+  actions.appendChild(makeButton('🔁 Produtos recorrentes',()=>{close();api.addList(p.code)},'sz-product-save'));
   actions.appendChild(makeButton('Ver',()=>{close();api.view(p.code)},'sz-product-view'));
   details.appendChild(actions);row.appendChild(details);list.appendChild(row);
  }
@@ -147,7 +147,7 @@ function productCards(codes){
   },'sz-products-expand');
   wrapper.appendChild(expand);
  }
- const saveAll=makeButton('⭐ Adicionar opções à Minha Lista',()=>{close();api.addMany(products.map(x=>x.code))},'sz-products-all');
+ const saveAll=makeButton('🔁 Adicionar opções aos Produtos recorrentes',()=>{close();api.addMany(products.map(x=>x.code))},'sz-products-all');
  wrapper.appendChild(saveAll);
  messages.appendChild(wrapper);scroll();
 }
@@ -212,7 +212,7 @@ async function chat(text){
   if(data.action){
    const mesN=Number(String(data.action).split(':')[1])||null;
    const nomes=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
-   const alvo={relatorio:['📊 Abrir meu relatório','rel'],pedidos:['🧾 Abrir Meus pedidos','ped'],lista:['⭐ Abrir Minha Lista','lista'],carrinho:['🛒 Abrir o carrinho','carrinho'],cadastro:['📝 Quero ser cliente','cadastro']}[data.action]||(mesN?[`📊 Abrir relatório de ${nomes[mesN-1]}`,'rel:'+mesN]:null);
+   const alvo={relatorio:['📊 Abrir meu relatório','rel'],pedidos:['🧾 Abrir Meus pedidos','ped'],lista:['🔁 Abrir Produtos recorrentes','lista'],carrinho:['🛒 Abrir o carrinho','carrinho'],cadastro:['📝 Quero ser cliente','cadastro']}[data.action]||(mesN?[`📊 Abrir relatório de ${nomes[mesN-1]}`,'rel:'+mesN]:null);
    if(alvo&&!logado()&&PRIVADAS.test(alvo[1]))alvo[0]='🔐 Entrar para ver';
    if(alvo){const b=document.createElement('button');b.type='button';b.className='sz-chip';b.textContent=alvo[0];b.addEventListener('click',()=>navigate(alvo[1]));typing.appendChild(document.createElement('br'));typing.appendChild(b);}
    relRecente=String(data.action).startsWith('relatorio');

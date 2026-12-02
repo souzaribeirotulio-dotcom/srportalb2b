@@ -7,7 +7,7 @@ import { esquecerBanners, urlBanner } from './banners.js';
 import { esc, toast } from './comum.js';
 import { dataBr } from '../ui/formato.js';
 
-const DESTINOS = { nenhum: 'Não leva a lugar nenhum', categoria: 'Uma categoria', busca: 'Uma busca', produto: 'Um produto (código)', lista: 'Minha Lista', cadastro: 'Quero ser cliente' };
+const DESTINOS = { nenhum: 'Não leva a lugar nenhum', categoria: 'Uma categoria', busca: 'Uma busca', produto: 'Um produto (código)', lista: 'Produtos recorrentes', cadastro: 'Quero ser cliente' };
 const ALVO_BYTES = 400 * 1024;
 
 function carregar(arq) {

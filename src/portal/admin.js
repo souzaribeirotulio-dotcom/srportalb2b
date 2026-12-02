@@ -585,7 +585,7 @@ function pintarNegociacoes() {
     const resposta = el.querySelector('[data-resp]').value.trim();
     if (b.hasAttribute('data-no')) {
       b.disabled = true;
-      try { await painel('negociacao_decidir', { id: n.id, status: 'recusada', resposta }); toast(n.origem === 'vendedor' ? 'Proposta recusada — o vendedor vê o motivo na Minha Lista do cliente' : 'Negociação recusada — o cliente vê a resposta em Meus Pedidos'); desenharNegociacoes(); }
+      try { await painel('negociacao_decidir', { id: n.id, status: 'recusada', resposta }); toast(n.origem === 'vendedor' ? 'Proposta recusada — o vendedor vê o motivo nos Produtos recorrentes do cliente' : 'Negociação recusada — o cliente vê a resposta em Meus Pedidos'); desenharNegociacoes(); }
       catch (e) { b.disabled = false; toast(e.message); }
       return;
     }
@@ -786,7 +786,7 @@ function abrirEditorProduto(r) {
       <small class="hint" style="display:block;margin:4px 0 0">Em branco, o cliente vê o texto cinza acima (${reg?.descricao ? '' : 'descrição automática pelo tipo do produto'}${reg?.descricao ? 'automático' : ''}).</small>
       <label class="hint" style="display:block;margin:10px 0 4px" for="ek${p.id}"><b style="color:var(--tx)">Palavras-chave da busca</b> (separe por vírgula; o cliente não vê, só ajuda a achar)</label>
       <input class="inp eChaves" id="ek${p.id}" maxlength="500" style="width:100%" placeholder="Ex.: carrinho, carrinho de limpeza, carro de faxina" value="${esc(reg?.palavras_chave || '')}">
-      <label class="hint" style="display:flex;gap:8px;align-items:center;margin:10px 0 0;cursor:pointer"><input type="checkbox" class="eOculto" ${reg?.oculto ? 'checked' : ''} style="width:18px;height:18px;accent-color:var(--lima)"> Ocultar este produto do catálogo do portal <span style="color:var(--tx3)">(continua no G360, no histórico e na Minha Lista)</span></label>
+      <label class="hint" style="display:flex;gap:8px;align-items:center;margin:10px 0 0;cursor:pointer"><input type="checkbox" class="eOculto" ${reg?.oculto ? 'checked' : ''} style="width:18px;height:18px;accent-color:var(--lima)"> Ocultar este produto do catálogo do portal <span style="color:var(--tx3)">(continua no G360, no histórico e nos Produtos recorrentes)</span></label>
       <div class="row" style="margin-top:10px"><button class="btn pri eSalvar" type="button">Salvar</button><span class="hint eRes" style="margin:0 0 0 10px" aria-live="polite"></span></div></div>
     <div><b style="font-size:13px">Clips (vídeos do produto)</b>
       <div class="eclips"></div>
@@ -1063,7 +1063,7 @@ async function montarLista(c, alvo = $('clLista'), embutido = false) {
   let buscaN = 0; // só a última busca desenha os resultados
   let ids = [];
   const pintar = async () => {
-    alvo.innerHTML = `<div class="panel" style="${embutido ? 'margin:0' : 'margin:12px 18px 16px'}"><div style="padding:14px 16px 4px;position:relative">${embutido ? '' : '<button class="fxx" data-fechar style="position:absolute;right:12px;top:10px" title="Fechar">×</button>'}<b>Minha Lista de ${esc(c.nome)}</b>
+    alvo.innerHTML = `<div class="panel" style="${embutido ? 'margin:0' : 'margin:12px 18px 16px'}"><div style="padding:14px 16px 4px;position:relative">${embutido ? '' : '<button class="fxx" data-fechar style="position:absolute;right:12px;top:10px" title="Fechar">×</button>'}<b>Produtos recorrentes de ${esc(c.nome)}</b>
       <small class="hint" style="display:block;margin:2px 0 0">O cliente vê esta lista ao entrar, com preço e estoque do momento. Ele pode tirar ou pôr produtos depois.</small></div>
       <div class="fxurl" style="margin:10px 16px"><input id="mlQ" type="search" enterkeyhint="search" autocomplete="off" placeholder="Buscar produto (nome ou código)" aria-label="Buscar produto"><button class="btn sec" id="mlBuscar">Buscar</button></div>
       <div style="margin:0 16px 8px"><button class="tool ab" id="mlPdf" type="button">📄 Importar relatório de vendas (PDF do G360)</button></div><div id="mlPdfBox"></div>
@@ -1222,7 +1222,7 @@ async function montarLista(c, alvo = $('clLista'), embutido = false) {
         // Controle de margem dos congelados (Clientes → Carteira): guarda o valor novo.
         preCadastro('pre_congelado_atualizar', { comprador: Number(c.codigo), produto_id: Number(p.id), sku: String(p.codigo || ''), unidade: String(p.unidade || ''), valor, inicio, fim, preco_id: gravado?.id ?? v?.id ?? null }).catch(() => {});
         const naLista = await paraMinhaLista(c.codigo, [p.id]);
-        toast(`Preço congelado no G360 ✓ ${dinheiro(valor)}${naLista ? ' · na Minha Lista' : ''}`); itens();
+        toast(`Preço congelado no G360 ✓ ${dinheiro(valor)}${naLista ? ' · nos Produtos recorrentes' : ''}`); itens();
       } catch (e) {
         b.disabled = false; b.textContent = p.preco_congelado ? 'Alterar no G360' : 'Congelar no G360';
         if (e.status === 401) { encerrarOperador(e.message); return; }
@@ -1291,7 +1291,7 @@ async function desenharClientesPortal() {
   alvo.innerHTML = `<div class="crow2 h"><div>Clientes que já entraram no portal (${lista.length})</div><div>Cód. G360</div><div>Último acesso</div><div>Pedidos pelo portal</div><div></div></div>`
     + (lista.length ? lista.map((c) => `<div class="crow2"><div class="nm"><b>${esc(c.nome || 'Nome aparece no próximo acesso')}</b><small>Primeiro acesso: ${esc(dt(c.primeiro_em))}${c.acessos ? ` · ${c.acessos} acesso${c.acessos === 1 ? '' : 's'}` : ''}</small></div>
         <div class="sm sm2">${esc(c.codigo)}</div><div class="sm">${esc(dt(c.ultimo_em))}</div>
-        <div class="sm">${c.pedidos ? `<b>${c.pedidos}</b> · ${esc(brl(c.valor))}` : '—'}</div><div><button class="tool ab" data-mlc="${esc(c.codigo)}" data-nome="${esc(c.nome || '')}" type="button">⭐ Minha Lista</button></div></div>`).join('')
+        <div class="sm">${c.pedidos ? `<b>${c.pedidos}</b> · ${esc(brl(c.valor))}` : '—'}</div><div><button class="tool ab" data-mlc="${esc(c.codigo)}" data-nome="${esc(c.nome || '')}" type="button">🔁 Produtos recorrentes</button></div></div>`).join('')
       : vazio('Nenhum cliente entrou no portal ainda.'))
     + '<div class="hint" style="padding:10px 18px">A lista mostra quem já entrou pelo menos uma vez. Quem tem acesso liberado no G360 mas nunca entrou ainda não aparece (pedido feito à Movimento).</div>';
   alvo.querySelectorAll('[data-mlc]').forEach((b) => b.onclick = () => montarLista({ codigo: Number(b.dataset.mlc), nome: b.dataset.nome || `cliente ${b.dataset.mlc}` }, $('acLista')));
@@ -1365,7 +1365,7 @@ function pintarCadastros() {
       <div class="sm sm2">${k.codigo_g360 ? esc(k.codigo_g360) : '<span style="color:var(--tx3)">—</span>'}</div>
       <div class="sm">${esc(k.cidade || '')}${k.uf ? `/${esc(k.uf)}` : ''}${k.codigo_g360 ? `<span class="som"> · cód. ${esc(k.codigo_g360)}</span>` : ''}</div>
       <div class="stw"><span class="stt ${k.status === 'recusado' ? 'reprovado' : esc(k.status)}">${SIT[k.status] || esc(k.status)}</span></div>
-      <div class="ab2">${k.status === 'pendente' ? '<button class="ap" data-d="aprovado">Aprovar</button><button class="rp" data-d="recusado">Reprovar</button>' : ''}${k.status === 'aprovado' && !k.codigo_g360 ? '<button class="ap" data-novo>➕ Cadastrar no G360</button>' : ''}<button data-lista ${k.codigo_g360 ? '' : 'disabled title="Cadastre no G360 primeiro (➕ Cadastrar no G360)"'}>⭐ Minha Lista</button>${k.codigo_g360 ? '<button data-g360>📋 Ficha G360</button>' : ''}${podeVincular() ? '<button data-exec>🤝 Executivo</button>' : ''}<button data-ed>Editar</button></div></div>`).join('')
+      <div class="ab2">${k.status === 'pendente' ? '<button class="ap" data-d="aprovado">Aprovar</button><button class="rp" data-d="recusado">Reprovar</button>' : ''}${k.status === 'aprovado' && !k.codigo_g360 ? '<button class="ap" data-novo>➕ Cadastrar no G360</button>' : ''}<button data-lista ${k.codigo_g360 ? '' : 'disabled title="Cadastre no G360 primeiro (➕ Cadastrar no G360)"'}>🔁 Produtos recorrentes</button>${k.codigo_g360 ? '<button data-g360>📋 Ficha G360</button>' : ''}${podeVincular() ? '<button data-exec>🤝 Executivo</button>' : ''}<button data-ed>Editar</button></div></div>`).join('')
       : vazio(cadastros.length ? 'Nenhum cliente encontrado com essa busca.' : 'Nenhum cliente ainda. Clique em "+ Novo cliente" ou aguarde os pedidos de "Quero ser cliente".'))
     + '<div class="hint" style="padding:10px 18px">A ficha é do portal: preço, condições de pagamento, crédito e endereços de entrega continuam vindo do G360. Para o cliente entrar, ele precisa estar no G360 com "Acesso à API dos sistemas externos" marcado.</div>';
   alvo.querySelectorAll('.crow2[data-id] button').forEach((b) => b.addEventListener('click', async () => {
@@ -1663,7 +1663,7 @@ async function paraMinhaLista(comprador, ids) {
   const lista = [...new Set(ids.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))];
   if (!lista.length) return 0;
   try { await painel('lista_incluir', { comprador: Number(comprador), produto_ids: lista }); return lista.length; }
-  catch (e) { toast(`Preço congelado, mas não entrou na Minha Lista do cliente: ${e.message}`); return 0; }
+  catch (e) { toast(`Preço congelado, mas não entrou nos Produtos recorrentes do cliente: ${e.message}`); return 0; }
 }
 
 async function congelar() {
@@ -1680,7 +1680,7 @@ async function congelar() {
     await incluirPrecoCongelado(op.token, cong.cliente.codigo, { produto: p.id, unidade_id: null, valor, inicio, fim });
     $('cgQ').value = ''; $('cgP').value = ''; cong.produto = null;
     const naLista = await paraMinhaLista(cong.cliente.codigo, [p.id]);
-    toast(`Preço congelado no G360 ✓${naLista ? ' · na Minha Lista do cliente' : ''}`);
+    toast(`Preço congelado no G360 ✓${naLista ? ' · nos Produtos recorrentes do cliente' : ''}`);
     carregarCongelados();
   } catch (e) { mostrarMensagemErro(res, e); } finally { $('cgAdd').disabled = false; }
 }
@@ -1707,7 +1707,7 @@ function pintarCongelados() {
   const alvo = $('cgPanel');
   if (!cong.itens.length) { alvo.innerHTML = vazio('Nenhum preço congelado para este cliente. Busque um produto acima e informe o preço.'); return; }
   const ativos = cong.itens.filter((r) => r.situacao === 'ativo').length;
-  alvo.innerHTML = (ativos ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 18px 4px"><small class="hint" style="margin:0">Todo preço congelado por aqui já entra na Minha Lista do cliente.</small><button class="tool" id="cgLista" type="button">★ Pôr os ${ativos} congelados na Minha Lista</button></div>` : '') + cong.itens.map((r) => {
+  alvo.innerHTML = (ativos ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 18px 4px"><small class="hint" style="margin:0">Todo preço congelado por aqui já entra nos Produtos recorrentes do cliente.</small><button class="tool" id="cgLista" type="button">🔁 Pôr os ${ativos} congelados nos Produtos recorrentes</button></div>` : '') + cong.itens.map((r) => {
     const p = cong.precos.get(Number(r.produto)); const ativo = r.situacao === 'ativo';
     return `<div class="crow" data-id="${Number(r.id)}" style="${ativo ? '' : 'opacity:.55'}"><div class="g360-mini" data-foto="${Number(r.produto)}"><span>…</span></div>
       <div class="nm">${esc(p?.nome || `Produto ${r.produto}`)}<small>Cód. ${esc(p?.codigo || r.produto)} · ${esc(r.unidade_id || p?.unidade || 'unidade base')} · ${esc(dataBr(r.inicio))} a ${esc(dataBr(r.fim))}${ativo ? '' : ' · encerrado'}${dispPainel(p)}</small></div>
@@ -1722,10 +1722,10 @@ function pintarCongelados() {
 async function cliqueCongelado(e) {
   const bl = e.target.closest('#cgLista');
   if (bl) {
-    bl.disabled = true; bl.textContent = 'Colocando na Minha Lista…';
+    bl.disabled = true; bl.textContent = 'Colocando nos Produtos recorrentes…';
     const n = await paraMinhaLista(cong.cliente.codigo, cong.itens.filter((r) => r.situacao === 'ativo').map((r) => r.produto));
-    bl.textContent = n ? `★ ${n} produtos na Minha Lista ✓` : '★ Tentar de novo'; bl.disabled = !n ? false : true;
-    if (n) toast(`${n} produtos com preço congelado estão na Minha Lista do cliente`);
+    bl.textContent = n ? `🔁 ${n} produtos nos Produtos recorrentes ✓` : 'Tentar de novo'; bl.disabled = !n ? false : true;
+    if (n) toast(`${n} produtos com preço congelado estão nos Produtos recorrentes do cliente`);
     return;
   }
   const b = e.target.closest('[data-rm]'); if (!b) return;
@@ -2254,7 +2254,7 @@ async function desenharVisitaCliente() {
     const el = $('visPronto'); if (el) mostrarMensagemErro(el, e);
   });
   $('visCopiar').onclick = async () => {
-    const msg = `Olá! Seu acesso ao portal da Souza Ribeiro está pronto, com a sua lista de produtos e os seus preços.\n1. Abra portal.souzaribeiro.net e toque em Entrar\n2. Toque em "Ainda não tenho senha" e digite o CNPJ/CPF ${fmtDoc(f.documento)}\n3. Crie a sua senha e pronto!`;
+    const msg = `Olá! Seu acesso ao portal da Souza Ribeiro está pronto, com os seus produtos recorrentes de produtos e os seus preços.\n1. Abra portal.souzaribeiro.net e toque em Entrar\n2. Toque em "Ainda não tenho senha" e digite o CNPJ/CPF ${fmtDoc(f.documento)}\n3. Crie a sua senha e pronto!`;
     try { await navigator.clipboard.writeText(msg); toast('Mensagem copiada ✓'); } catch { $('visRes').innerHTML = `<textarea class="inp" rows="5" readonly style="width:100%;margin-top:8px">${esc(msg)}</textarea>`; }
   };
 }

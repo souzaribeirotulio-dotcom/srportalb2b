@@ -9,7 +9,7 @@ import { supabaseComprador, LOJA } from '../api/supabase.js';
 let ids = null; // Set de produto_id carregado nesta sessão
 
 export class ErroLista extends Error {}
-const MSG_INDISPONIVEL = 'A Minha Lista está indisponível no momento. Tente de novo em instantes.';
+const MSG_INDISPONIVEL = 'Os Produtos recorrentes estão indisponíveis no momento. Tente de novo em instantes.';
 
 export function limparMinhaListaEstado() { ids = null; }
 export function idsCarregados() { return ids; }

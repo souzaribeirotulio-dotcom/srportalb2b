@@ -48,7 +48,7 @@ function desenhar() {
       ${htmlUnidades(p, atual.un, 'lg')}
       <div class="dbuy"><div class="qty"><button type="button" data-d="-1" aria-label="Diminuir" ${comprar ? '' : 'disabled'}>−</button><input id="dQ" type="text" inputmode="decimal" value="1" maxlength="13" aria-label="Quantidade" ${comprar ? '' : 'disabled'}><button type="button" data-d="1" aria-label="Aumentar" ${comprar ? '' : 'disabled'}>+</button></div>
         <button type="button" class="add" id="dAdd" ${comprar ? '' : 'disabled aria-disabled="true"'}><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Adicionar ao carrinho</button>
-        ${naLista === null || naLista === undefined ? '' : `<button type="button" class="dfav ${naLista ? 'on' : ''}" id="dFav" title="Minha Lista" aria-pressed="${naLista}">${naLista ? '★' : '☆'}</button>`}</div>
+        ${naLista === null || naLista === undefined ? '' : `<button type="button" class="dfav ${naLista ? 'on' : ''}" id="dFav" title="Produtos recorrentes" aria-pressed="${naLista}">${naLista ? '✓ Recorrente' : '+ Recorrente'}</button>`}</div>
       ${atual.aoClip ? '<button type="button" class="dclip" id="dClip">▶ Ver clip deste produto</button>' : ''}
       ${atual.aoNegociar && comprar ? '<button type="button" class="dclip" id="dNegociar">🤝 Negociar preço</button>' : ''}
       <div class="dsec"><h4>Descrição</h4><p>${esc(ficha.texto)}</p></div>
