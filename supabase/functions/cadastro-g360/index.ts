@@ -14,19 +14,22 @@
      CPF (decisão da Souza Ribeiro em 26/11/2026) também passa direto: sem consulta prévia
      (a API não tem para CPF), cria a ficha com RG/IE "NAO CONTRIBUINTE"; se o G360 responder
      DOCUMENTO_REPETIDO ou DOCUMENTO_E_IE_REPETIDOS, não confirma e deixa o pedido para a equipe.
-     Quem já é cliente no G360 (CNPJ ou CPF) espera a equipe (decisão de 26/11/2026): nenhum link
-     sai sozinho; a equipe confere a tabela de preço, libera pela ficha e gera o link pelo painel.
+     Quem já é cliente no G360 e não mandou senha, ou tem CPF, espera a equipe (decisão de 26/11/2026):
+     nenhum link sai sozinho; a equipe confere a tabela de preço, libera pela ficha e gera o link pelo painel.
      Senha no cadastro (decisão da Souza Ribeiro em 26/11/2026, sem e-mail de confirmação):
      o "Quero ser cliente" manda {senha} junto. Só para a ficha que ESTA chamada acabou de criar,
      a função emite o link (POST acessos/links, X-Chave-Sistema) e grava a senha na hora
      (POST acessos/senha), tudo no servidor: o token nunca vai ao navegador nem a log.
-     Ficha que já existia (ja_existe/repetido) nunca recebe senha por aqui: espera a equipe.
+     Ficha que já existia só recebe senha por aqui no pré-cadastro ou como cliente antigo com CNPJ (abaixo).
      Se a gravação falhar, cai no link por e-mail de sempre.
      Pré-cadastro em lote (decisão de 27/11/2026): documento que está em portal_pre_cadastro (clientes
      ativos importados pela equipe no painel) e ainda sem senha no portal → confere a ficha no G360,
      libera o acesso, grava a senha digitada e o cliente entra na hora. Opcional (portal_config
      .pre_conferir_contato): só se o WhatsApp ou o e-mail digitado for o da ficha. Até 60 por hora.
-     CNPJ já cadastrado, situação irregular na Receita ou qualquer recusa da API:
+     Cliente antigo fora do lote (decisão de 02/12/2026): CNPJ que já tem ficha no G360 (cliente_id da consulta) e
+     ainda não entrou no portal cria a senha no formulário e entra na hora, sem conferência de contato. CPF antigo
+     continua com a equipe (a API não tem consulta prévia de CPF).
+     CNPJ já cadastrado sem cliente_id, situação irregular na Receita ou qualquer recusa da API:
      não cria nada e deixa o pedido para a equipe (auto_status ja_existe/revisar/erro).
    Cada ação abre a sessão do usuário técnico e encerra na hora (DELETE operadores/sessao).
    Nada de usuário, senha ou token vai para log ou para a resposta.
@@ -218,15 +221,25 @@ async function tentarPreCadastro(id: string, k: Record<string, unknown>, doc: st
   }
   const s = await entrar();
   if (!s.token) { await marcar(id, { auto_status: "erro", auto_obs: `Pré-cadastro: usuário técnico não entrou no G360 (${s.motivo}).` }); await registrar(`pre_login_${s.motivo}`); return analise; }
-  const token = s.token;
-  try {
+  try { return await liberarESenha(id, k, doc, senha, registrar, s.token, codigo, true); }
+  finally { await sair(s.token); }
+}
+
+/** Ficha que já existe no G360 (do pré-cadastro, ou cliente antigo achado pelo CNPJ): confere o documento,
+ *  libera o acesso se preciso e grava a senha digitada. lote=false: cliente antigo fora do lote
+ *  (decisão da Souza Ribeiro em 02/12/2026: entra na hora, sem conferência de contato, como no lote). */
+async function liberarESenha(id: string, k: Record<string, unknown>, doc: string, senha: string, registrar: (r: string) => PromiseLike<unknown>, token: string, codigo: number, lote: boolean): Promise<Record<string, unknown>> {
+  const analise = { resultado: "analise" };
+  const rotulo = lote ? "Pré-cadastro" : "Cliente antigo";
+  const pre = lote ? "pre_" : "pre_ant_";
+  {
     const f = await api(`operadores/clientes/${codigo}`, { token });
     const ficha = (f.corpo?.dados ?? null) as Record<string, unknown> | null;
     if (f.status !== 200 || !ficha) {
-      await marcar(id, { auto_status: "revisar", auto_obs: `Pré-cadastro: não abri a ficha ${codigo} no G360 (${f.erro?.codigo ?? f.status}).` }); await registrar("pre_ficha"); return analise;
+      await marcar(id, { auto_status: "revisar", auto_obs: `${rotulo}: não abri a ficha ${codigo} no G360 (${f.erro?.codigo ?? f.status}).` }); await registrar(pre + "ficha"); return analise;
     }
     if (docLimpo(ficha.documento) !== doc) {
-      await marcar(id, { auto_status: "revisar", auto_obs: `Pré-cadastro: o documento da ficha ${codigo} no G360 não é o digitado.` }); await registrar("pre_documento"); return analise;
+      await marcar(id, { auto_status: "revisar", auto_obs: `${rotulo}: o documento da ficha ${codigo} no G360 não é o digitado.` }); await registrar(pre + "documento"); return analise;
     }
     // Trava opcional (Configurações do pré-cadastro): o WhatsApp ou o e-mail digitado tem de ser o da ficha.
     const { data: cfg } = await admin.from("portal_config").select("pre_conferir_contato").eq("loja", LOJA).maybeSingle();
@@ -236,16 +249,16 @@ async function tentarPreCadastro(id: string, k: Record<string, unknown>, doc: st
       const email = String(k.email ?? "").trim().toLowerCase();
       const confere = digitados.some((t) => daFicha.includes(t)) || (!!email && email === String(ficha.email ?? "").trim().toLowerCase());
       if (!confere) {
-        await marcar(id, { codigo_g360: codigo, auto_status: "ja_existe", auto_obs: `Pré-cadastro: o WhatsApp e o e-mail digitados não são os da ficha ${codigo} no G360. Confira com o cliente e gere o link pela ficha.` });
-        await registrar("pre_contato"); return analise;
+        await marcar(id, { codigo_g360: codigo, auto_status: "ja_existe", auto_obs: `${rotulo}: o WhatsApp e o e-mail digitados não são os da ficha ${codigo} no G360. Confira com o cliente e gere o link pela ficha.` });
+        await registrar(pre + "contato"); return analise;
       }
     }
     if (ficha.acesso_liberado !== true) {
       const a = await api(`operadores/clientes/${codigo}/acesso`, { method: "PUT", token, body: JSON.stringify({ liberado: true, revisao: Number(ficha.revisao ?? 0) }) });
       if (a.status !== 200) {
-        await marcar(id, { codigo_g360: codigo, auto_status: "revisar", auto_obs: `Pré-cadastro: o acesso da ficha ${codigo} não foi liberado (${a.erro?.codigo ?? a.status}). Libere pela ficha.` });
+        await marcar(id, { codigo_g360: codigo, auto_status: "revisar", auto_obs: `${rotulo}: o acesso da ficha ${codigo} não foi liberado (${a.erro?.codigo ?? a.status}). Libere pela ficha.` });
         await admin.from("portal_pre_cadastro").update({ acesso_obs: `Acesso não liberado (${a.erro?.codigo ?? a.status})` }).eq("loja", LOJA).eq("comprador_codigo", codigo);
-        await registrar("pre_acesso"); return analise;
+        await registrar(pre + "acesso"); return analise;
       }
       await admin.from("portal_pre_cadastro").update({ acesso_liberado_em: new Date().toISOString(), acesso_obs: null }).eq("loja", LOJA).eq("comprador_codigo", codigo);
       // Logo depois de liberar, o G360 pode ainda não ter gravado o acesso.
@@ -254,15 +267,15 @@ async function tentarPreCadastro(id: string, k: Record<string, unknown>, doc: st
     let r: true | string;
     try { r = await gravarSenhaDaFichaNova(doc, senha); } catch (e) { r = `falha_${(e as Error)?.name ?? "erro"}`; }
     if (r !== true) {
-      await marcar(id, { codigo_g360: codigo, auto_status: "revisar", auto_obs: `Pré-cadastro: acesso liberado, mas a senha não foi gravada (${r}). Gere o link pela ficha ${codigo}.` });
-      await registrar(`pre_senha_${r}`.slice(0, 60)); return analise;
+      await marcar(id, { codigo_g360: codigo, auto_status: "revisar", auto_obs: `${rotulo}: acesso liberado, mas a senha não foi gravada (${r}). Gere o link pela ficha ${codigo}.` });
+      await registrar(`${pre}senha_${r}`.slice(0, 60)); return analise;
     }
     const agora = new Date().toISOString();
     await admin.from("portal_pre_cadastro").update({ senha_criada_em: agora }).eq("loja", LOJA).eq("comprador_codigo", codigo);
-    await marcar(id, { codigo_g360: codigo, em_analise: false, status: "aprovado", decidido_por: "Portal (pré-cadastro)", auto_status: "criado", auto_obs: `Cliente ${codigo} do pré-cadastro: acesso liberado e senha criada no formulário.` });
-    await registrar("pre_criado_senha");
+    await marcar(id, { codigo_g360: codigo, em_analise: false, status: "aprovado", decidido_por: lote ? "Portal (pré-cadastro)" : "Portal (cliente antigo)", auto_status: "criado", auto_obs: lote ? `Cliente ${codigo} do pré-cadastro: acesso liberado e senha criada no formulário.` : `Cliente antigo ${codigo} (já tinha ficha no G360): acesso liberado e senha criada no formulário. Confira a tabela de preço dele.` });
+    await registrar(pre + "criado_senha");
     return { resultado: "criado", senha: "gravada" };
-  } finally { await sair(token); }
+  }
 }
 
 /** Link de senha pela ponte, igual ao "esqueci minha senha": vai para o e-mail da ficha no G360
@@ -285,7 +298,9 @@ async function processar(id: string, k: Record<string, unknown>, doc: string, or
     if (pre) return pre;
   }
   // Pedido de "Já sou cliente": é cliente antigo, a equipe libera.
-  if (String(k.origem ?? "").toLowerCase().includes("já é cliente") || String(k.origem ?? "").toLowerCase().includes("ja e cliente")) {
+  const jaCliente = String(k.origem ?? "").toLowerCase().includes("já é cliente") || String(k.origem ?? "").toLowerCase().includes("ja e cliente");
+  // Cliente antigo com CNPJ (decisão de 02/12/2026): com senha, segue para a consulta do CNPJ e entra na hora.
+  if (jaCliente && !(senha && doc.length === 14)) {
     await marcar(id, { auto_status: "ja_existe", auto_obs: "Pedido de quem já é cliente: a equipe confere e libera o acesso." }); await registrar("ja_cliente"); return analise;
   }
   const cpf = doc.length === 11;
@@ -302,6 +317,25 @@ async function processar(id: string, k: Record<string, unknown>, doc: string, or
     const sug = (c.corpo?.dados ?? {}) as Record<string, unknown>;
     if (c.status !== 200 && c.status !== 201) {
       await marcar(id, { auto_status: "revisar", auto_obs: `Consulta do CNPJ recusada (${c.erro?.codigo ?? c.status}${c.requestId ? `, ${c.requestId}` : ""}).` }); await registrar("cnpj_erro"); return analise;
+    }
+    if (sug.ja_existe === true && senha && Number.isSafeInteger(Number(sug.cliente_id)) && Number(sug.cliente_id) > 0) {
+      // Cliente antigo fora do lote (decisão da Souza Ribeiro em 02/12/2026): cria a senha e entra, como o lote.
+      const codigo = Number(sug.cliente_id);
+      const { data: ac } = await admin.from("portal_acessos").select("comprador_codigo").eq("loja", LOJA).eq("comprador_codigo", codigo).limit(1);
+      if (ac?.length) {
+        await marcar(id, { codigo_g360: codigo, auto_status: "ja_existe", auto_obs: `O cliente ${codigo} já entrou no portal antes. Ele pode usar "Esqueci minha senha".` });
+        await registrar("pre_ant_ja_tem_senha"); return analise;
+      }
+      const { count: n } = await admin.from("portal_cadastro_auto_log").select("id", { count: "exact", head: true }).eq("loja", LOJA).eq("acao", "cadastrar").like("resultado", "pre_%").gte("em", new Date(Date.now() - 3600_000).toISOString());
+      if ((n ?? 0) >= POR_HORA_PRE) {
+        await marcar(id, { codigo_g360: codigo, auto_status: "revisar", auto_obs: "Cliente antigo: muitos acessos nesta hora; este ficou para a equipe." });
+        await registrar("pre_ant_limite_hora"); return analise;
+      }
+      return await liberarESenha(id, k, doc, senha, registrar, token, codigo, false);
+    }
+    if (jaCliente && sug.ja_existe !== true) {
+      await marcar(id, { auto_status: "ja_existe", auto_obs: "Pedido de quem já é cliente, mas o CNPJ não tem cadastro no G360 (ou está fora do recorte). A equipe confere." });
+      await registrar("ja_cliente_sem_ficha"); return analise;
     }
     if (sug.ja_existe === true) {
       await marcar(id, { auto_status: "ja_existe", auto_obs: sug.cliente_id ? `Já existe no G360 (código ${sug.cliente_id}). Aguardando a equipe: confira a tabela de preço, vincule o pedido a esse cliente e gere o link pela ficha.` : "Já existe no G360, fora do recorte ou em mais de um cadastro. Confira no G360." });

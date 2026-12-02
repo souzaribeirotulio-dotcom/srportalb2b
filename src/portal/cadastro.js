@@ -135,7 +135,7 @@ export function abrirCadastro(ctx, { jaCliente = false } = {}) {
   const opcoes = (lista) => `<option value="">Selecione…</option>${lista.map((o) => `<option>${esc(o)}</option>`).join('')}`;
   $('cadBox').innerHTML = `<div class="kcad"><h3>${jaCliente ? 'Pedir acesso ao portal' : 'Quero ser cliente'}</h3>
     <div class="sub">${jaCliente
-      ? (comSenha ? 'Já compra com a Souza Ribeiro e ainda não tem senha? Preencha os dados da empresa e crie a sua senha. Se o seu cadastro já estiver liberado para o portal, você entra na hora. Se não, a equipe confere e fala com você.'
+      ? (comSenha ? 'Já compra com a Souza Ribeiro e ainda não tem senha? Preencha os dados da empresa e crie a sua senha. Com CNPJ, você entra na hora. Com CPF, a equipe confere o cadastro e fala com você.'
         : 'Já compra com a Souza Ribeiro e ainda não tem senha? Preencha os dados da empresa. A equipe confere o seu cadastro e manda por e-mail o link para criar a sua senha.')
       : comSenha ? 'Leva uns 2 minutos. Digite o CNPJ que a gente preenche o resto pela Receita, crie a sua senha e pronto: você já entra vendo os preços.'
       : 'Leva uns 2 minutos. Digite o CNPJ que a gente preenche o resto pela Receita. A equipe da Souza Ribeiro confere e, depois de aprovado, você recebe por e-mail o link para criar a sua senha.'}</div>
