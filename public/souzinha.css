@@ -147,3 +147,14 @@
  border-color:#4fd77f;background:#176a37;color:#f4fff7;font-weight:700;
 }
 #souzinha-widget .sz-chip-human:hover{background:#228349}
+
+/* Não cobrir os botões (02/12/2026): some ao rolar, some com o carrinho aberto e fica menor no celular. */
+#souzinha-widget .sz-fab{transition:transform .18s,opacity .2s}
+body.sz-rolando #souzinha-widget:not(.sz-open) .sz-fab{opacity:0;transform:translateX(40px) scale(.8);pointer-events:none}
+body.sz-rolando #souzinha-widget .sz-tip,body.sz-tip-visto #souzinha-widget .sz-tip{display:none}
+body:has(#drawer.open) #souzinha-widget:not(.sz-open) .sz-fab{display:none}
+@media(max-width:700px){
+ #souzinha-widget .sz-fab{width:52px;height:52px;right:8px}
+ #souzinha-widget .sz-online{width:12px;height:12px;border-width:2px}
+}
+@media(prefers-reduced-motion:reduce){body.sz-rolando #souzinha-widget:not(.sz-open) .sz-fab{transform:none}}

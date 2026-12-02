@@ -55,4 +55,12 @@ export function iniciarSouzinha(ctx) {
     }),
   };
   const s = document.createElement('script'); s.src = '/souzinha.js'; s.defer = true; document.body.appendChild(s);
+  // O Souzinha não pode cobrir os botões (decisão da Souza Ribeiro em 02/12/2026): some enquanto a pessoa
+  // rola a página e volta quando ela para; o balão "Posso ajudar?" some depois de alguns segundos.
+  let parado;
+  addEventListener('scroll', () => {
+    document.body.classList.add('sz-rolando');
+    clearTimeout(parado); parado = setTimeout(() => document.body.classList.remove('sz-rolando'), 900);
+  }, { passive: true });
+  setTimeout(() => document.body.classList.add('sz-tip-visto'), 6000);
 }
