@@ -540,6 +540,9 @@ class Sim:
                     self.compradores[corpo['documento']] = {'senha': senha, 'codigo': cod, 'nome': k.get('razao_social') or 'Cliente Novo Fictício', 'fantasia': '', 'bloq': False}
                     return route.fulfill(status=200, headers=cab, content_type='application/json', body='{"resultado":"criado","senha":"gravada"}')
                 return route.fulfill(status=200, headers=cab, content_type='application/json', body='{"resultado":"criado","senha":"email"}')
+            if corpo.get('acao') == 'cadastrar' and k and self.cenario.get('auto') == 'invalido':
+                self.cadastros.remove(k)  # a função apaga o pedido de documento inválido
+                return route.fulfill(status=200, headers=cab, content_type='application/json', body='{"resultado":"documento_invalido"}')
             if k: k.update({'auto_status': 'revisar', 'auto_obs': 'Ficou para a equipe.'})
             return route.fulfill(status=200, headers=cab, content_type='application/json', body='{"resultado":"analise"}')
         if p == '/functions/v1/executivo-link':

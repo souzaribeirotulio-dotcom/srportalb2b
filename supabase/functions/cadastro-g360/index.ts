@@ -29,6 +29,8 @@
      Cliente antigo fora do lote (decisão de 02/12/2026): CNPJ que já tem ficha no G360 (cliente_id da consulta) e
      ainda não entrou no portal cria a senha no formulário e entra na hora, sem conferência de contato. CPF antigo
      continua com a equipe (a API não tem consulta prévia de CPF).
+     CNPJ ou CPF inválido (CNPJ_INVALIDO, ou o G360 recusa o campo documento): apaga o pedido recém-criado
+     e responde documento_invalido, para a tela pedir a correção (decisão de 02/12/2026).
      CNPJ já cadastrado sem cliente_id, situação irregular na Receita ou qualquer recusa da API:
      não cria nada e deixa o pedido para a equipe (auto_status ja_existe/revisar/erro).
    Cada ação abre a sessão do usuário técnico e encerra na hora (DELETE operadores/sessao).
@@ -315,6 +317,12 @@ async function processar(id: string, k: Record<string, unknown>, doc: string, or
     // 1. CNPJ na Receita (e se já existe no G360). CPF não tem consulta prévia: quem barra a duplicidade é o POST da ficha.
     const c = cpf ? { status: 200, corpo: null as Record<string, unknown> | null, requestId: "", erro: null as Record<string, unknown> | null } : await api("operadores/cadastro/cnpj", { method: "POST", token, body: JSON.stringify({ cnpj: doc }) });
     const sug = (c.corpo?.dados ?? {}) as Record<string, unknown>;
+    if (c.status !== 200 && c.status !== 201 && c.erro?.codigo === "CNPJ_INVALIDO") {
+      // CNPJ que não existe (decisão da Souza Ribeiro em 02/12/2026): não vira pedido para aprovar.
+      // Apaga o pedido que acabou de entrar e a tela pede para corrigir o número.
+      await admin.from("portal_cadastros").delete().eq("id", id).eq("loja", LOJA).eq("status", "pendente").is("codigo_g360", null);
+      await registrar("cnpj_invalido"); return { resultado: "documento_invalido" };
+    }
     if (c.status !== 200 && c.status !== 201) {
       await marcar(id, { auto_status: "revisar", auto_obs: `Consulta do CNPJ recusada (${c.erro?.codigo ?? c.status}${c.requestId ? `, ${c.requestId}` : ""}).` }); await registrar("cnpj_erro"); return analise;
     }
@@ -407,6 +415,11 @@ async function processar(id: string, k: Record<string, unknown>, doc: string, or
       const er = (fc?.erro ?? {}) as Record<string, unknown>;
       const campos = er.campos && typeof er.campos === "object" ? Object.keys(er.campos as object).slice(0, 6).join(", ") : "";
       const repetido = /DOCUMENTO_(E_IE_)?REPETIDO/.test(String(er.codigo ?? ""));
+      if (!repetido && f.status === 422 && er.campos && typeof er.campos === "object" && "documento" in (er.campos as object)) {
+        // Documento (CPF) que o G360 recusa como inválido: não vira pedido para aprovar; a tela pede para corrigir.
+        await admin.from("portal_cadastros").delete().eq("id", id).eq("loja", LOJA).eq("status", "pendente").is("codigo_g360", null);
+        await registrar("documento_invalido"); return { resultado: "documento_invalido" };
+      }
       await marcar(id, { auto_status: repetido ? "ja_existe" : "revisar", auto_obs: `${repetido ? "Documento já tem cadastro no G360: aguardando a equipe conferir a tabela, vincular e gerar o link" : "O G360 recusou a ficha"} (${er.codigo ?? f.status}${campos ? `: ${campos}` : ""}${fc?.request_id ? `, ${fc.request_id}` : ""}).` });
       await registrar(repetido ? "repetido" : `ficha_${er.codigo ?? f.status}`); return analise;
     }

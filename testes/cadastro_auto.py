@@ -94,6 +94,17 @@ with sync_playwright() as pw:
         checar([c for c in sim.chamadas if c[0] == 'CADASTRO_AUTO'], f'{largura}: CPF não chamou o cadastro automático')
         ctx.close()
 
+        # 2a) Tem de dar erro: CNPJ que o G360 diz inválido não vira pedido; volta ao formulário pedindo para corrigir
+        sim = Sim(); sim.cenario['auto'] = 'invalido'
+        ctx, pg, erros = abrir(br, sim, largura)
+        pg.click('#heroCadB'); pg.wait_for_selector('#mCad.open #kDoc')
+        preencher(pg, '529.982.247-25'); pg.click('#kEnviar')
+        pg.wait_for_selector('#kDocErr:has-text("não é válido")', timeout=40000)
+        checar(not sim.cadastros, f'{largura}: pedido com documento inválido ficou guardado')
+        checar(pg.locator('#kEnviar').is_enabled() and pg.locator('#kDoc').is_visible(), f'{largura}: formulário não voltou para corrigir')
+        checar(not erros, f'{largura}: erros {erros}')
+        ctx.close()
+
         # 2b) Tem de dar erro: CPF que o G360 recusa (já tem cadastro) fica para a equipe, mensagem de análise com "CPF"
         sim = Sim(); sim.cenario['auto'] = 'analise'
         ctx, pg, erros = abrir(br, sim, largura)

@@ -10,6 +10,7 @@ export async function cadastroAutomatico(documento, senha = null) {
   try {
     const r = await fetch(URL_CAD, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(senha ? { acao: 'cadastrar', documento, senha } : { acao: 'cadastrar', documento }), credentials: 'omit', signal: AbortSignal.timeout(45000) });
     const c = await r.json().catch(() => ({}));
+    if (r.ok && c.resultado === 'documento_invalido') return { resultado: 'documento_invalido' };
     return r.ok && c.resultado === 'criado' ? { resultado: 'criado', senha: c.senha === 'gravada' ? 'gravada' : 'email' } : { resultado: 'analise' };
   } catch { return { resultado: 'analise' }; }
 }

@@ -377,6 +377,7 @@ export function abrirCadastro(ctx, { jaCliente = false } = {}) {
     // Cliente novo (CNPJ ou CPF): a função cria a ficha no G360 e já manda o link de senha.
     let auto = { resultado: 'analise' };
     const docLen = d.documento.replace(/[^A-Za-z0-9]/g, '').length;
+    const formulario = [...$('cadBox').childNodes]; // volta à tela se o documento for inválido
     if ((!jaCliente || senha) && (docLen === 14 || docLen === 11)) {
       $('cadBox').innerHTML = `<div class="ok cad-criando" role="status" aria-live="polite"><div class="ic2 cad-pontos" aria-hidden="true"><i></i><i></i><i></i></div>
         <h3>Criando o seu acesso</h3><p id="kEtapa">${jaCliente ? 'Conferindo o seu cadastro…' : docLen === 14 ? 'Conferindo o CNPJ na Receita…' : 'Conferindo o seu CPF…'}</p><div class="cad-barra" aria-hidden="true"><span></span></div>
@@ -387,6 +388,15 @@ export function abrirCadastro(ctx, { jaCliente = false } = {}) {
       let ie = 0;
       const relogio = setInterval(() => { ie = Math.min(ie + 1, etapas.length - 1); const el = $('kEtapa'); if (el) el.textContent = etapas[ie]; }, 3500);
       try { auto = await cadastroAutomatico(d.documento, senha); } finally { clearInterval(relogio); }
+    }
+    if (auto.resultado === 'documento_invalido') {
+      // O G360 disse que o número não existe: o pedido não foi guardado. Volta ao formulário para corrigir.
+      esquecerCadastroEmAnalise(); window.dispatchEvent(new Event('g360:cadastro-enviado'));
+      $('cadBox').replaceChildren(...formulario);
+      b.disabled = false; b.textContent = 'Enviar cadastro';
+      $('kDocErr').textContent = `Este ${docLen === 14 ? 'CNPJ' : 'CPF'} não é válido. Confira os números e envie de novo.`;
+      $('kDoc').setAttribute('aria-invalid', 'true'); $('kDoc').focus(); $('kDoc').scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
     }
     // Aviso para os gestores só depois do cadastro automático: "cliente cadastrado" ou "para aprovar".
     avisarEvento('cadastro');
