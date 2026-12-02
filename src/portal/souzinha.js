@@ -34,6 +34,7 @@ export function iniciarSouzinha(ctx) {
     return dados[0] ? apresentar(dados[0]) : null;
   };
   window.SouzinhaPortal = {
+    logado: () => !!sessao.token,
     candidates: (texto) => buscarLocal(texto, { max: 24 }).map((l) => ({ cod: l.codigo, name: l.nome, category: l.categoria || '', unit: '' })),
     product: (cod) => { const r = porCodigo(cod); return r ? { code: r.codigo, name: r.nome, unit: r.categoria || '', price: '', image: VAZIO } : null; },
     navigate: (sec) => (sec === 'carrinho' ? ctx.abrirCarrinho?.() : sec === 'cadastro' ? ctx.abrirCadastro?.() : String(sec).startsWith('rel') ? ctx.exigirLogin(() => import('./relatorio.js').then((m) => { const mes = Number(String(sec).split(':')[1]) || null; const agora = new Date(); m.abrirRelatorio(mes && mes > agora.getMonth() + 1 ? agora.getFullYear() - 1 : agora.getFullYear(), mes); })) : ctx.ir({ lista: '/minha-lista', ped: '/pedidos', cat: '/catalogo' }[sec] || '/catalogo')),

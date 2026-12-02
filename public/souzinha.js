@@ -62,6 +62,9 @@ function close(){
  fab.setAttribute('aria-expanded','false');
  (formerFocus&&formerFocus.isConnected?formerFocus:fab).focus({preventScroll:true});
 }
+// Sem login não há relatório, pedidos nem Minha Lista: o Souzinha pede para entrar (o portal informa com logado()).
+const logado=()=>window.SouzinhaPortal?.logado?window.SouzinhaPortal.logado():true;
+const PRIVADAS=/^(rel|ped|lista)/;
 function navigate(section){
  close();
  if(window.SouzinhaPortal?.navigate)window.SouzinhaPortal.navigate(section);
@@ -168,6 +171,12 @@ async function chat(text){
   let mes=null; nomesMes.forEach((n,i)=>{if(new RegExp('\\b'+n+'\\b','i').test(message))mes=i+1;});
   if(!mes&&/\b(deste|desse|este|esse|do|s[oó] do|m[eê]s atual)\s*m[eê]s\b|\bm[eê]s\b/i.test(message))mes=new Date().getMonth()+1;
   const nome=mes?['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'][mes-1]:null;
+  if(!logado()){
+   const m=say('Para ver o relatório das suas compras, primeiro entre no portal com o seu CPF ou CNPJ e a senha. Assim que entrar, eu abro o relatório para você. Ainda não compra com a gente? Toque em Quero ser cliente.');
+   const b=document.createElement('button');b.type='button';b.className='sz-chip';b.textContent='🔐 Entrar e ver o relatório';b.addEventListener('click',()=>navigate(mes?'rel:'+mes:'rel'));
+   const c=document.createElement('button');c.type='button';c.className='sz-chip';c.textContent='📝 Quero ser cliente';c.addEventListener('click',()=>navigate('cadastro'));
+   m.appendChild(document.createElement('br'));m.appendChild(b);m.appendChild(c);relRecente=true;history.push({role:'user',content:message},{role:'assistant',content:m.firstChild?.textContent||''});scroll();return;
+  }
   const m=say(mes?`Claro! Aqui está o relatório de ${nome}, com o que você comprou pelo portal no mês, separado por departamento. Dá para imprimir ou salvar em PDF.`:'Claro! Montei o relatório com tudo o que você comprou pelo portal no ano, mês a mês e por departamento (limpeza, descartáveis, copa…). Dá para imprimir ou salvar em PDF.');
   const b=document.createElement('button');b.type='button';b.className='sz-chip';b.textContent=mes?`📊 Abrir relatório de ${nome}`:'📊 Abrir meu relatório';b.addEventListener('click',()=>navigate(mes?'rel:'+mes:'rel'));
   m.appendChild(document.createElement('br'));m.appendChild(b);relRecente=true;history.push({role:'user',content:message},{role:'assistant',content:m.firstChild?.textContent||''});scroll();return;
@@ -204,6 +213,7 @@ async function chat(text){
    const mesN=Number(String(data.action).split(':')[1])||null;
    const nomes=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
    const alvo={relatorio:['📊 Abrir meu relatório','rel'],pedidos:['🧾 Abrir Meus pedidos','ped'],lista:['⭐ Abrir Minha Lista','lista'],carrinho:['🛒 Abrir o carrinho','carrinho'],cadastro:['📝 Quero ser cliente','cadastro']}[data.action]||(mesN?[`📊 Abrir relatório de ${nomes[mesN-1]}`,'rel:'+mesN]:null);
+   if(alvo&&!logado()&&PRIVADAS.test(alvo[1]))alvo[0]='🔐 Entrar para ver';
    if(alvo){const b=document.createElement('button');b.type='button';b.className='sz-chip';b.textContent=alvo[0];b.addEventListener('click',()=>navigate(alvo[1]));typing.appendChild(document.createElement('br'));typing.appendChild(b);}
    relRecente=String(data.action).startsWith('relatorio');
   }

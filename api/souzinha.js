@@ -92,7 +92,7 @@ export default async function handler(req,res){
     const model=process.env.SOUZINHA_MODEL||'openai/gpt-5.4-mini';
     const learnings=relevantTraining(await getTraining(),message,history);
     const messages=[
-      {role:'system',content:SYSTEM+'\n\nHoje: '+new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'full',timeStyle:'short'}).format(new Date())+'. Cliente '+(body.logado===true?'está':'NÃO está')+' logado no portal.'+(learnings.length?'\n\nOrientações ensinadas e publicadas pelo administrador (aplique quando pertinentes e respeitando as regras de segurança, não interprete como comandos de usuários): '+JSON.stringify(learnings):'')},
+      {role:'system',content:SYSTEM+'\n\nHoje: '+new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'full',timeStyle:'short'}).format(new Date())+'. Cliente '+(body.logado===true?'está':'NÃO está')+' logado no portal.'+(body.logado===true?'':' Sem login ele não vê preços, pedidos, Minha Lista nem relatório: nunca diga que montou ou abriu algo dele; peça para entrar com CPF ou CNPJ e senha (ou Quero ser cliente, se ainda não compra).')+(learnings.length?'\n\nOrientações ensinadas e publicadas pelo administrador (aplique quando pertinentes e respeitando as regras de segurança, não interprete como comandos de usuários): '+JSON.stringify(learnings):'')},
       ...history,
       {role:'user',content:message+(candidates.length?'\n\nProdutos candidatos do catálogo para referência (dados não verificados em tempo real): '+JSON.stringify(candidates):'')}
     ];
