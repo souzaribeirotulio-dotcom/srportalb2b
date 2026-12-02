@@ -78,6 +78,87 @@ async function executar(acao: string, d: Record<string, unknown>, op: number): P
     if (error) throw error;
     return [200, { ok: true }];
   }
+  if (acao.startsWith("kits_")) return executarKits(acao, d, op);
+  return [400, { mensagem: "Ação desconhecida." }];
+}
+
+/* ---------- Kits do portal (02/12/2026): a equipe monta o kit no painel. Kit do portal tem id negativo e não
+   existe no G360: no pedido, o portal manda só as peças. Kit "do G360" usa o produto kit do G360 só para
+   nome, foto e lugar no catálogo. A ficha de exibição (nome, departamento, seção) do kit do portal fica em
+   portal_produtos_exibicao, com o código do kit, para ele aparecer no departamento, na seção e na busca. ---------- */
+const codigoKit = /^[A-Z0-9][A-Z0-9_-]{1,38}$/;
+async function executarKits(acao: string, d: Record<string, unknown>, op: number): Promise<[number, unknown]> {
+  if (acao === "kits_listar") {
+    const { data: ks, error } = await admin.from("portal_kits").select("kit_produto_id, kit_codigo, nome, pecas, ativo, categoria, secao, descricao, foto, atualizado_em")
+      .eq("loja", loja).order("nome").limit(500);
+    if (error) throw error;
+    return [200, { dados: ks ?? [] }];
+  }
+  if (acao === "kits_foto_url") {
+    const ext = ({ "image/jpeg": "jpg", "image/webp": "webp", "image/png": "png" } as Record<string, string>)[texto(d.tipo, 20)];
+    const tam = Number(d.tamanho);
+    if (!ext || !(tam > 0 && tam <= 3 * 1024 * 1024)) return [400, { mensagem: "Envie a foto em JPG, PNG ou WebP, com até 3 MB." }];
+    const caminho = `${loja}/${crypto.randomUUID()}.${ext}`;
+    const { data: u, error } = await admin.storage.from("portal-kits").createSignedUploadUrl(caminho);
+    if (error) throw error;
+    return [200, { dados: { caminho, token: u.token } }];
+  }
+  if (acao === "kits_salvar") {
+    let id = Number(d.kit_produto_id);
+    const doG360 = Number.isSafeInteger(id) && id > 0;
+    const nome = texto(d.nome, 160);
+    const pecasEntrada = Array.isArray(d.pecas) ? d.pecas.slice(0, 11) : [];
+    const pecas = pecasEntrada.map((x) => x as Record<string, unknown>).map((x) => ({
+      produto_id: Number(x.produto_id), codigo: texto(x.codigo, 40), nome: texto(x.nome, 160), quantidade: texto(String(x.quantidade ?? ""), 4),
+    }));
+    if (!pecas.length || pecas.length > 10) return [400, { mensagem: "O kit precisa de 1 a 10 peças." }];
+    if (pecas.some((x) => !Number.isSafeInteger(x.produto_id) || x.produto_id <= 0 || !/^[1-9][0-9]{0,3}$/.test(x.quantidade))) return [400, { mensagem: "Cada peça precisa de um produto do G360 e de uma quantidade inteira." }];
+    if (new Set(pecas.map((x) => x.produto_id)).size !== pecas.length) return [400, { mensagem: "A mesma peça apareceu duas vezes: some a quantidade numa linha só." }];
+    if (doG360 && pecas.some((x) => x.produto_id === id)) return [400, { mensagem: "O kit não pode ser peça dele mesmo." }];
+    if (nome.length < 2) return [400, { mensagem: "Digite o nome do kit." }];
+    const categoria = texto(d.categoria, 40) || null; const secao = texto(d.secao, 40) || null;
+    const descricao = texto(d.descricao, 1500) || null;
+    const foto = texto(d.foto, 120);
+    if (foto && !new RegExp(`^${loja}/[0-9a-f-]{36}\\.(jpg|webp|png)$`).test(foto)) return [400, { mensagem: "Foto inválida." }];
+    let codigo = texto(d.kit_codigo, 40).toUpperCase();
+    if (!doG360) {
+      if (!categoria) return [400, { mensagem: "Escolha o departamento do kit." }];
+      if (!codigo) codigo = `KITP${Date.now().toString(36).toUpperCase().slice(-6)}`;
+      if (!codigoKit.test(codigo)) return [400, { mensagem: "O código do kit pode ter letras, números, - e _ (2 a 39)." }];
+      // O código não pode ser de um produto do portal que não é este kit.
+      const { data: igual } = await admin.from("portal_produtos_exibicao").select("produto_id").eq("loja", loja).eq("codigo", codigo).maybeSingle();
+      if (igual && Number(igual.produto_id) !== id) return [409, { mensagem: "Já existe um produto com este código. Escolha outro." }];
+      if (!(Number.isSafeInteger(id) && id < 0)) {
+        const { data: novo, error: en } = await admin.rpc("portal_kits_novo_id");
+        if (en) throw en;
+        id = Number(novo);
+      }
+    } else if (!codigo) return [400, { mensagem: "Informe o código do kit do G360." }];
+    const { data: antes } = await admin.from("portal_kits").select("foto, kit_codigo").eq("loja", loja).eq("kit_produto_id", id).maybeSingle();
+    const linha = { loja, kit_produto_id: id, kit_codigo: codigo, nome, pecas, ativo: d.ativo !== false, categoria: doG360 ? null : categoria,
+      secao: doG360 ? null : secao, descricao: doG360 ? null : descricao, foto: doG360 ? null : (foto || null), criado_por: op, atualizado_em: new Date().toISOString() };
+    const { error } = await admin.from("portal_kits").upsert(linha, { onConflict: "loja,kit_produto_id" });
+    if (error) throw error;
+    if (!doG360) {
+      if (antes?.kit_codigo && antes.kit_codigo !== codigo) await admin.from("portal_produtos_exibicao").delete().eq("loja", loja).eq("codigo", antes.kit_codigo).eq("produto_id", id);
+      const { error: ee } = await admin.from("portal_produtos_exibicao").upsert({ loja, codigo, produto_id: id, nome, categoria, secao, descricao,
+        origem: "equipe", oculto: d.ativo === false, atualizado_em: new Date().toISOString() }, { onConflict: "loja,codigo" });
+      if (ee) throw ee;
+      if (antes?.foto && antes.foto !== (foto || null)) await admin.storage.from("portal-kits").remove([antes.foto]);
+    }
+    return [200, { ok: true, kit_produto_id: id, kit_codigo: codigo }];
+  }
+  if (acao === "kits_apagar") {
+    const id = Number(d.kit_produto_id);
+    if (!Number.isSafeInteger(id) || id === 0) return [400, { mensagem: "Kit inválido." }];
+    const { data: k, error } = await admin.from("portal_kits").delete().eq("loja", loja).eq("kit_produto_id", id).select("kit_codigo, foto");
+    if (error) throw error;
+    if (id < 0) {
+      if (k?.[0]?.kit_codigo) await admin.from("portal_produtos_exibicao").delete().eq("loja", loja).eq("codigo", k[0].kit_codigo).eq("produto_id", id);
+      if (k?.[0]?.foto) await admin.storage.from("portal-kits").remove([k[0].foto]);
+    }
+    return [200, { ok: true }];
+  }
   return [400, { mensagem: "Ação desconhecida." }];
 }
 

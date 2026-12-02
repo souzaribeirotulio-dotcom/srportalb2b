@@ -6,7 +6,7 @@
    Endereço = VITE_G360_BASE_URL + /b2b/v1/lojas/ + VITE_G360_LOJA + /caminho
    ===================================================================== */
 
-import { carregarKits, pecasDosKits, ehKit, montarKit } from '../catalogo/kits.js';
+import { carregarKits, pecasDosKits, ehKit, montarKit, separarFiltroKits, produtoKitPortal, kitsPortalDaBusca, kitsDoPortal } from '../catalogo/kits.js';
 
 const BASE_URL = String(import.meta.env.VITE_G360_BASE_URL || '').trim();
 const LOJA = String(import.meta.env.VITE_G360_LOJA || '').trim();
@@ -234,28 +234,54 @@ export async function trocarSenha(token, senhaAtual, senhaNova) {
  * Devolve { dados, paginacao }.
  */
 export async function listarProdutos(token, filtros = {}) {
-  const consulta = {
-    q: filtros.q,
-    grupo: filtros.grupo,
-    marca: filtros.marca,
-    codigos: filtros.codigos?.length ? filtros.codigos.join(',') : undefined,
-    ids: filtros.ids?.length ? filtros.ids.join(',') : undefined,
-    'termos[]': filtros.termos?.length ? filtros.termos : undefined,
-    pagina: filtros.pagina,
-    limite: filtros.limite,
-  };
-  const r = await requisitar('GET', 'produtos', { token, consulta, semAtividade: filtros.segundoPlano === true });
-  return { dados: await comKits(token, r.dados), paginacao: r.paginacao };
+  return catalogoComKits(token, filtros, async (f) => {
+    const consulta = {
+      q: f.q,
+      grupo: f.grupo,
+      marca: f.marca,
+      codigos: f.codigos?.length ? f.codigos.join(',') : undefined,
+      ids: f.ids?.length ? f.ids.join(',') : undefined,
+      'termos[]': f.termos?.length ? f.termos : undefined,
+      pagina: f.pagina,
+      limite: f.limite,
+    };
+    const r = await requisitar('GET', 'produtos', { token, consulta, semAtividade: f.segundoPlano === true });
+    return { dados: r.dados, paginacao: r.paginacao };
+  });
 }
 
 /** POST produtos/busca — buscarProdutos (listas longas de ids ou códigos). */
 export async function buscarProdutos(token, filtros = {}) {
-  const corpo = {};
-  for (const k of ['q', 'grupo', 'marca', 'codigos', 'ids', 'termos', 'pagina', 'limite']) {
-    if (filtros[k] !== undefined && filtros[k] !== null && filtros[k] !== '') corpo[k] = filtros[k];
+  return catalogoComKits(token, filtros, async (f) => {
+    const corpo = {};
+    for (const k of ['q', 'grupo', 'marca', 'codigos', 'ids', 'termos', 'pagina', 'limite']) {
+      if (f[k] !== undefined && f[k] !== null && f[k] !== '') corpo[k] = f[k];
+    }
+    const r = await requisitar('POST', 'produtos/busca', { token, corpo });
+    return { dados: r.dados, paginacao: r.paginacao };
+  });
+}
+
+/* Kits só do portal (id negativo, sem cadastro no G360): o id e o código deles nunca vão para a API.
+   Entram aqui, na 1ª página, quando foram pedidos (ids/códigos), quando a busca bate no nome ou na vitrine sem filtro. */
+async function catalogoComKits(token, filtros, chamar) {
+  await carregarKits();
+  const f = { ...filtros }; const portal = [];
+  const pediuLista = Boolean(filtros.ids?.length || filtros.codigos?.length);
+  if (f.ids?.length) { const x = separarFiltroKits(f.ids, 'ids'); f.ids = x.api; portal.push(...x.portal); }
+  if (f.codigos?.length) { const x = separarFiltroKits(f.codigos, 'codigos'); f.codigos = x.api; portal.push(...x.portal); }
+  const primeira = (Number(f.pagina) || 1) === 1;
+  if (!pediuLista && primeira && !f.marca && !f.grupo) {
+    if (f.q) portal.push(...kitsPortalDaBusca(f.q));
+    else if (f.termos?.length) f.termos.forEach((t) => portal.push(...kitsPortalDaBusca(t)));
+    else portal.push(...kitsDoPortal().map((k) => k.id));
   }
-  const r = await requisitar('POST', 'produtos/busca', { token, corpo });
-  return { dados: await comKits(token, r.dados), paginacao: r.paginacao };
+  const vazio = pediuLista && !f.ids?.length && !f.codigos?.length;
+  const r = vazio ? { dados: [], paginacao: { pagina: Number(f.pagina) || 1, limite: Number(f.limite) || 20, total: 0 } } : await chamar(f);
+  const extras = primeira ? [...new Set(portal)].map(produtoKitPortal).filter(Boolean) : [];
+  const dados = [...extras, ...(r.dados || []).filter((p) => !extras.some((e) => e.id === Number(p.id)))];
+  const paginacao = r.paginacao && extras.length ? { ...r.paginacao, total: (Number(r.paginacao.total) || 0) + extras.length } : r.paginacao;
+  return { dados: await comKits(token, dados), paginacao };
 }
 
 /* Kits do portal (catalogo/kits.js): o kit vem com o preço e o estoque montados pelas peças, que são

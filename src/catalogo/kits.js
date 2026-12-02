@@ -12,8 +12,12 @@
 import Decimal from 'decimal.js';
 import { supabaseComprador, supabaseConfigurado, LOJA } from '../api/supabase.js';
 
-const CHAVE_LOCAL = `g360:${LOJA}:kits:v1`;
-let kits = new Map(); // kit_produto_id → { kit_codigo, nome, pecas: [{ produto_id, codigo, nome, quantidade }] }
+const URL_SUPABASE = String(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '');
+/** Endereço público da foto de um kit do portal (Storage, balde portal-kits). */
+export const urlFotoKit = (caminho) => (caminho ? `${URL_SUPABASE}/storage/v1/object/public/portal-kits/${String(caminho).split('/').map(encodeURIComponent).join('/')}` : null);
+
+const CHAVE_LOCAL = `g360:${LOJA}:kits:v2`;
+let kits = new Map(); // kit_produto_id → { kit_codigo, nome, pecas: [{ produto_id, codigo, nome, quantidade }], e no kit do portal (id < 0) categoria, secao, descricao, foto }
 let carregando = null;
 
 function aplicar(linhas) {
@@ -22,7 +26,7 @@ function aplicar(linhas) {
     const pecas = (Array.isArray(k.pecas) ? k.pecas : [])
       .map((p) => ({ produto_id: Number(p.produto_id), codigo: String(p.codigo || ''), nome: String(p.nome || ''), quantidade: String(p.quantidade || '1') }))
       .filter((p) => p.produto_id > 0 && /^[0-9]{1,4}$/.test(p.quantidade) && Number(p.quantidade) > 0);
-    if (Number(k.kit_produto_id) > 0 && pecas.length) m.set(Number(k.kit_produto_id), { kit_codigo: String(k.kit_codigo || ''), nome: k.nome || '', pecas });
+    if (Number(k.kit_produto_id) !== 0 && Number.isSafeInteger(Number(k.kit_produto_id)) && pecas.length) m.set(Number(k.kit_produto_id), { kit_codigo: String(k.kit_codigo || ''), nome: k.nome || '', pecas, categoria: k.categoria || null, secao: k.secao || null, descricao: k.descricao || null, foto: k.foto || null });
   }
   kits = m;
 }
@@ -34,7 +38,7 @@ export function carregarKits(recarregar = false) {
   if (!supabaseConfigurado()) return Promise.resolve(kits);
   carregando = (async () => {
     try {
-      const { data, error } = await supabaseComprador().from('portal_kits').select('kit_produto_id, kit_codigo, nome, pecas').eq('loja', LOJA).eq('ativo', true).limit(500);
+      const { data, error } = await supabaseComprador().from('portal_kits').select('kit_produto_id, kit_codigo, nome, pecas, categoria, secao, descricao, foto').eq('loja', LOJA).eq('ativo', true).limit(500);
       if (error) throw error;
       aplicar(data);
       try { localStorage.setItem(CHAVE_LOCAL, JSON.stringify(data || [])); } catch { /* sem armazenamento */ }
@@ -45,6 +49,30 @@ export function carregarKits(recarregar = false) {
 }
 
 export const ehKit = (id) => kits.has(Number(id));
+/** Kit só do portal (não existe no G360): id negativo. */
+export const ehKitPortal = (id) => Number(id) < 0 && kits.has(Number(id));
+export const kitsDoPortal = () => [...kits.entries()].filter(([id]) => id < 0).map(([id, k]) => ({ id, ...k }));
+const codigosPortal = () => new Map(kitsDoPortal().map((k) => [k.kit_codigo, k.id]));
+/** Separa o que é do portal (vai montado aqui) do que vai para a API. */
+export function separarFiltroKits(lista, tipo) {
+  if (!Array.isArray(lista)) return { api: lista, portal: [] };
+  if (tipo === 'ids') return { api: lista.filter((x) => Number(x) > 0), portal: lista.map(Number).filter((x) => ehKitPortal(x)) };
+  const cp = codigosPortal();
+  return { api: lista.filter((c) => !cp.has(String(c))), portal: lista.map(String).filter((c) => cp.has(c)).map((c) => cp.get(c)) };
+}
+/** Produto "cru" do kit do portal, no formato do catálogo (o preço e o estoque vêm depois, em montarKit). */
+export function produtoKitPortal(id) {
+  const k = kitDe(id);
+  if (!k || id >= 0) return null;
+  return { id, codigo: k.kit_codigo, nome: k.nome, descricao: k.descricao, unidade: 'KIT', fotos: [], imagem: null, foto_url: urlFotoKit(k.foto),
+    grupo: null, marca: null, unidades: [], compravel: true, disponibilidade: 'disponivel', faixa_disponibilidade: 'em_estoque', preco: null, kit_do_portal: true };
+}
+/** Kits do portal cujo nome tem todas as palavras da busca. */
+export function kitsPortalDaBusca(q) {
+  const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const ws = norm(q).split(/\s+/).filter(Boolean);
+  return kitsDoPortal().filter((k) => ws.length && ws.every((w) => norm(`${k.nome} ${k.kit_codigo}`).includes(w))).map((k) => k.id);
+}
 export const kitDe = (id) => kits.get(Number(id)) || null;
 export const listaKits = () => [...kits.entries()].map(([id, k]) => ({ kit_produto_id: id, ...k }));
 

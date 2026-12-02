@@ -1,3 +1,4 @@
+import { kitDe, urlFotoKit } from '../catalogo/kits.js';
 /* Fotos do catálogo (seção 6): a foto exige o Bearer, então é baixada com fetch
    pelo módulo da API e mostrada com URL.createObjectURL. Só as visíveis são
    carregadas; as baixadas (e as falhas) ficam guardadas em memória, e os
@@ -102,6 +103,9 @@ export function ligarFotos(raiz) {
 export function htmlFoto(produto, classe = '') {
   const item = Array.isArray(produto.fotos) && produto.fotos.length ? produto.fotos[0] : null;
   const alt = String(produto.nome || '').replace(/"/g, '&quot;');
+  // Kit só do portal: a foto é pública no Supabase (não passa pela API do G360).
+  const fotoKit = produto.foto_url || (Number(produto.id) < 0 ? urlFotoKit(kitDe(produto.id)?.foto) : null);
+  if (fotoKit) return `<div class="foto com-foto ${classe}"><img src="${String(fotoKit).replace(/"/g, '&quot;')}" alt="${alt}" loading="lazy" decoding="async"></div>`;
   if (!item) return `<div class="foto vazia ${classe}" aria-hidden="true"><span>Sem foto</span></div>`;
   const outras = produto.fotos.slice(0, 3).map(Number);
   return `<div class="foto ${classe}" data-produto="${Number(produto.id)}" data-item="${Number(item)}"${outras.length > 1 ? ` data-fotos="${outras.join(',')}"` : ''} data-alt="${alt}"><span>Carregando…</span></div>`;

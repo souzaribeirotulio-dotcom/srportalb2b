@@ -6,7 +6,7 @@ import { esc, toast, abrirModal, fecharModal, passoQuantidade } from './comum.js
 import { podeComprar, htmlPreco, htmlEstoque, htmlUnidades, opcoesUnidade, unidadeEscolhida, linhaCarrinho } from './cartao.js';
 import { adicionar, avisoOferta } from '../estado/carrinho.js';
 import { normalizarQuantidade } from '../ui/formato.js';
-import { ligarFotos } from '../ui/fotos.js';
+import { ligarFotos, htmlFoto } from '../ui/fotos.js';
 import { registro } from '../catalogo/exibicao.js';
 import { htmlDisponivel, conferir, somar } from './estoque.js';
 import { fichaDoProduto } from '../catalogo/descricoes.js';
@@ -34,7 +34,7 @@ function desenhar() {
   const ficha = fichaDoProduto(p, registro(p));
   const caract = [...ficha.caracteristicas, ...ops.slice(1).map((o) => ['Embalagem disponível', `${o.nome}${o.descricao ? ` — ${o.descricao}` : ''}`])];
   $id('detBox').innerHTML = `<div class="gal">
-      <div class="gmain">${atual.videoUrl && atual.foto === fotos.length ? htmlVideo() : fotos.length ? htmlFotoItem(p, fotos[atual.foto] ?? fotos[0], 'g360-foto') : '<div class="foto vazia g360-foto"><span>Sem foto</span></div>'}
+      <div class="gmain">${atual.videoUrl && atual.foto === fotos.length ? htmlVideo() : fotos.length ? htmlFotoItem(p, fotos[atual.foto] ?? fotos[0], 'g360-foto') : p.foto_url ? htmlFoto(p, 'g360-foto') : '<div class="foto vazia g360-foto"><span>Sem foto</span></div>'}
         ${totalSlides() > 1 ? '<button class="gnav p" data-g="-1" aria-label="Anterior">‹</button><button class="gnav n" data-g="1" aria-label="Próxima">›</button>' : ''}</div>
       ${totalSlides() > 1 ? `<div class="gthumbs">${fotos.map((f, k) => `<button type="button" class="gth ${k === atual.foto ? 'on' : ''}" data-k="${k}" aria-label="Foto ${k + 1}">${htmlFotoItem(p, f, '')}</button>`).join('')}${atual.videoUrl ? `<button type="button" class="gth gvid ${atual.foto === fotos.length ? 'on' : ''}" data-k="${fotos.length}" aria-label="Vídeo do produto">▶</button>` : ''}</div>` : ''}
     </div>
