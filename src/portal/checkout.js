@@ -32,6 +32,9 @@ let revisao = null;      // { versao, chave, dados, requestId, corpo }
 let credito = null;      // limite e em aberto do comprador (portal_meu_credito); null = não deu para saber
 let pendente = null;     // intenção de envio em curso
 let ctx = null;
+/** Abre a negociação com os itens do carrinho (a loja registra). Só aparece aqui, no fechamento do pedido. */
+let negociarCarrinho = null;
+export function registrarNegociacaoCarrinho(fn) { negociarCarrinho = fn; }
 let ocupado = false;
 // Pagamento pelo Mercado Pago: 'entrega' (como sempre) ou 'agora' (o pedido só vai ao G360 depois do pagamento aprovado).
 let pagar = 'entrega';
@@ -140,9 +143,11 @@ function desenharBase() {
     <label for="cObs">Observação (opcional)</label><textarea id="cObs" rows="2" maxlength="400" placeholder="Ex.: entregar pela manhã, falar com João">${esc(escolha.observacao)}</textarea>
     <div class="cont-obs"><span id="cObsN">${escolha.observacao.length}</span>/400</div>
     <div id="cEnvio" aria-live="polite"></div>
+    ${negociarCarrinho && sessao.supabaseOk ? '<button type="button" class="btn out" id="cNeg" style="width:100%;margin:12px 0 0">🤝 Quer negociar o preço? Solicitar negociação</button>' : ''}
     <div class="act"><button type="button" class="btn sec" id="cX">Voltar</button><button type="button" class="btn pri" id="cOk" disabled>Confirmar pedido</button></div>`;
   $('cX').onclick = fechar;
   $('cOk').onclick = enviar;
+  if ($('cNeg')) $('cNeg').onclick = () => { fecharModal('mChk'); negociarCarrinho(); };
   box.querySelectorAll('input[name=mod]').forEach((r) => r.onchange = () => { escolha.modalidade = r.value; desenharBase(); revisar(); });
   box.querySelectorAll('input[name=en]').forEach((r) => r.onchange = () => { escolha.endereco_id = Number(r.value); revisar(); });
   box.querySelectorAll('input[name=pg]').forEach((r) => r.onchange = () => { escolha.condicao_id = Number(r.value); revisar(); });

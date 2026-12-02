@@ -756,7 +756,7 @@ with sync_playwright() as pw:
     checar('portal-clips/' in pg.get_attribute('#detBox .gmain video', 'src') and pg.locator('#detBox .gth.gvid.on').count() == 1, 'deslizar chega no vídeo do produto')
     pg.click('#dX')
     pg.wait_for_timeout(200); checar(pg.evaluate("document.querySelector('#detBox video')?.paused !== false"), 'fechar a janela para o vídeo')
-    pg.click('.card[data-id="101"] .name'); pg.wait_for_selector('#mDet.open #dNegociar')
+    pg.click('.card[data-id="101"] .name'); pg.wait_for_selector('#mDet.open')  # negociação só no checkout (02/12/2026): ver negociacao_checkout.py
     checar(pg.locator('#detBox .gth.gvid').count() == 0 and pg.locator('#detBox video').count() == 0, 'produto sem clip não mostra vídeo na galeria')
     pg.click('#dNegociar'); pg.wait_for_selector('#mCad.open #ngEnviar')
     pg.click('#ngEnviar'); checar('pelo menos um' in n.tc('#ngErr'), 'negociação sem preço recusada')

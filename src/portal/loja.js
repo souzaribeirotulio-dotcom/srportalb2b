@@ -27,7 +27,7 @@ import { htmlCartao, htmlPreco, unidadeEscolhida, linhaCarrinho } from './cartao
 import { abrirDetalhe, ligarDetalhe } from './detalhe.js';
 import { iniciarSouzinha } from './souzinha.js';
 import { resultadoPublico, htmlCartaoPublico, marcasPublicas, limparVisitante } from './visitante.js';
-import { abrirCheckout, retomarPagamentos } from './checkout.js';
+import { abrirCheckout, retomarPagamentos, registrarNegociacaoCarrinho } from './checkout.js';
 import { desenharMinhaLista } from './lista.js';
 import { desenharPedidos } from './pedidos.js';
 import { desenharClips, ligarClips, pausarClips, carregarClips, clipDoProduto, urlClip } from './clips.js';
@@ -97,12 +97,14 @@ function montar() {
   $('cartBtn').addEventListener('click', () => exigirLogin(abrirCarrinho));
   $('dClose').addEventListener('click', fecharCarrinho);
   $('shade').addEventListener('click', fecharCarrinho);
-  $('dGo').addEventListener('click', () => { fecharCarrinho(); abrirCheckout(ctx); });
-  $('dNeg').addEventListener('click', () => exigirLogin(() => {
+  // Negociação só no fechamento do pedido (decisão da Souza Ribeiro em 02/12/2026): o botão fica no checkout.
+  const negociarCarrinho = () => exigirLogin(() => {
     const itens = linhasCarrinho().map((l) => ({ produto: { id: l.produto_id, codigo: l.codigo, nome: l.nome, unidade: l.unidadeNome, preco: l.precoTexto, unidades: [] },
       op: { id: l.unidade || '', nome: l.unidadeNome || 'UN', preco: l.precoTexto }, quantidade: l.quantidade }));
-    fecharCarrinho(); abrirNegociacao(itens);
-  }));
+    abrirNegociacao(itens);
+  });
+  $('dGo').addEventListener('click', () => { fecharCarrinho(); abrirCheckout(ctx); });
+  registrarNegociacaoCarrinho(negociarCarrinho);
   ligarClips();
   carregarClips().catch(() => { /* sem clips: sem botão */ });
 
@@ -916,7 +918,7 @@ function abrirDetalheLoja(p, aoMudarLista) {
     },
     aoClip: clip ? () => ctx.ir('/clips', { clip: clip.id }) : null,
     videoUrl: clip ? urlClip(clip.caminho) : null,
-    aoNegociar: sessao.ativa && sessao.supabaseOk ? (prod, op, qtd) => abrirNegociacao([{ produto: prod, op, quantidade: qtd }]) : null,
+    aoNegociar: null, // negociação só no fechamento do pedido (02/12/2026)
   });
 }
 
