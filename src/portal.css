@@ -1205,3 +1205,4 @@ body:has(.mod.open) #souzinha-widget:not(.sz-open) { display: none !important; }
 }
 
 .rv-aviso.rv-previsao{border-color:rgba(180,230,80,.45);background:rgba(180,230,80,.08)}
+#pRel[hidden] { display: none !important; }

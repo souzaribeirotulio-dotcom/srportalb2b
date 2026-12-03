@@ -10,7 +10,7 @@ root.innerHTML=[
  '<section id="sz-panel" class="sz-panel" role="dialog" aria-label="Conversa com a Souzinha" aria-modal="false">',
  '<div class="sz-head"><span class="sz-avatar"><img src="/assets/souzinha-sac.svg" alt=""></span><div class="sz-head-txt"><strong>Souzinha</strong><small>Assistente virtual · Souza Ribeiro</small></div><button type="button" class="sz-close" aria-label="Fechar conversa">×</button></div>',
  '<div class="sz-messages" role="log" aria-live="polite" aria-relevant="additions text"></div>',
- '<div class="sz-actions" aria-label="Acessos rápidos"><button type="button" class="sz-chip sz-chip-human" data-sz="humano">🟢 WhatsApp humano</button><button type="button" class="sz-chip" data-sz="buscar">🔎 Buscar produto</button><button type="button" class="sz-chip" data-sz="lista">🔁 Produtos recorrentes</button><button type="button" class="sz-chip" data-sz="pedidos">🧾 Meus pedidos</button><button type="button" class="sz-chip" data-sz="relatorio">📊 Relatório de compras</button><button type="button" class="sz-chip" data-sz="ajuda">💬 Como comprar</button></div>',
+ '<div class="sz-actions" aria-label="Acessos rápidos"><button type="button" class="sz-chip sz-chip-human" data-sz="humano">🟢 WhatsApp humano</button><button type="button" class="sz-chip" data-sz="buscar">🔎 Buscar produto</button><button type="button" class="sz-chip" data-sz="lista">🔁 Produtos recorrentes</button><button type="button" class="sz-chip" data-sz="pedidos">🧾 Meus pedidos</button><button type="button" class="sz-chip" data-sz="ajuda">💬 Como comprar</button></div>',
  '<form class="sz-form"><input class="sz-input" type="text" maxlength="600" autocomplete="off" placeholder="Converse com a Souzinha..." aria-label="Escreva para a Souzinha"><button class="sz-send" type="submit" aria-label="Enviar mensagem">➤</button></form>',
  '<div class="sz-footnote">A Souzinha orienta sua compra. Preços e estoque são confirmados no portal.</div>',
  '</section>'
@@ -65,6 +65,8 @@ function close(){
 // Sem login não há relatório, pedidos nem Minha Lista: o Souzinha pede para entrar (o portal informa com logado()).
 const logado=()=>window.SouzinhaPortal?.logado?window.SouzinhaPortal.logado():true;
 const PRIVADAS=/^(rel|ped|lista)/;
+// Relatório de compras oculto (decisão da Souza Ribeiro em 03/12/2026): só volta para clientes que pedirem.
+const RELATORIO_LIBERADO=false;
 function navigate(section){
  close();
  if(window.SouzinhaPortal?.navigate)window.SouzinhaPortal.navigate(section);
@@ -167,7 +169,8 @@ async function chat(text){
  const nomesMes=['janeiro','fevereiro','mar[cç]o','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
  const pedeRel=/relat[oó]rio|o que (eu )?(j[aá] )?comprei|quanto (eu )?(j[aá] )?gastei|minhas compras|hist[oó]rico de compras/i.test(message);
  const falaMes=/\bm[eê]s\b/i.test(message)||nomesMes.some(n=>new RegExp('\\b'+n+'\\b','i').test(message));
- if(pedeRel||(relRecente&&falaMes)){
+ // Relatório oculto por enquanto (decisão da Souza Ribeiro em 03/12/2026): só para quem pedir.
+ if(RELATORIO_LIBERADO&&(pedeRel||(relRecente&&falaMes))){
   let mes=null; nomesMes.forEach((n,i)=>{if(new RegExp('\\b'+n+'\\b','i').test(message))mes=i+1;});
   if(!mes&&/\b(deste|desse|este|esse|do|s[oó] do|m[eê]s atual)\s*m[eê]s\b|\bm[eê]s\b/i.test(message))mes=new Date().getMonth()+1;
   const nome=mes?['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'][mes-1]:null;
@@ -209,7 +212,7 @@ async function chat(text){
   // A IA nem sempre marca contact_support: também reconhecemos quando a própria
   // resposta oferece o WhatsApp para garantir um botão de verdade, não só texto.
   if(data.contact_support || /\b(whats(?:app)?|wa\.me\/553425895323|2589[-\s]?5323)\b/i.test(data.reply) || humanRequested(data.reply))showWhatsApp();
-  if(data.action){
+  if(data.action&&!(!RELATORIO_LIBERADO&&String(data.action).startsWith('relatorio'))){
    const mesN=Number(String(data.action).split(':')[1])||null;
    const nomes=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
    const alvo={relatorio:['📊 Abrir meu relatório','rel'],pedidos:['🧾 Abrir Meus pedidos','ped'],lista:['🔁 Abrir Produtos recorrentes','lista'],carrinho:['🛒 Abrir o carrinho','carrinho'],cadastro:['📝 Quero ser cliente','cadastro']}[data.action]||(mesN?[`📊 Abrir relatório de ${nomes[mesN-1]}`,'rel:'+mesN]:null);
@@ -232,7 +235,7 @@ root.querySelectorAll('[data-sz]').forEach(b=>b.addEventListener('click',()=>{
  const a=b.dataset.sz;
  if(a==='lista')return navigate('lista');
  if(a==='pedidos')return navigate('ped');
- if(a==='relatorio')return navigate('rel');
+ if(a==='relatorio'&&RELATORIO_LIBERADO)return navigate('rel');
  if(a==='humano')return helpHuman();
  if(a==='buscar'){input.focus({preventScroll:true});return chat('Você pode me ajudar a encontrar um produto?');}
  if(a==='ajuda')return chat('Como faço para comprar pelo portal?');
