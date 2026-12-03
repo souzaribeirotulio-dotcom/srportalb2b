@@ -121,6 +121,11 @@ async function pedirLink(
     const envelope = await resposta.json().catch(() => null);
     const codigo = envelope?.erro?.codigo;
     const requestId = envelope?.request_id;
+    // Diagnóstico (03/12/2026): só o código do erro e o status, sem documento.
+    deps.avisarFalha(
+      `link_${typeof codigo === "string" && /^[A-Z][A-Z0-9_]{1,79}$/.test(codigo) ? codigo : "sem_codigo"}`,
+      resposta.status,
+    );
     if (
       envelope?.erro?.responsavel === "fornecedor" &&
       typeof codigo === "string" && /^[A-Z][A-Z0-9_]{1,79}$/.test(codigo) &&
@@ -131,16 +136,19 @@ async function pedirLink(
     return;
   }
   const { dados } = await resposta.json();
-  if (
-    typeof dados?.token !== "string" || !tokenOpaco.test(dados.token) ||
-    typeof dados?.email !== "string" || /[\r\n,;]/.test(dados.email) ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(dados.email)
-  ) {
-    throw new Error("Resposta de emissão inválida");
+  if (typeof dados?.token !== "string" || !tokenOpaco.test(dados.token)) {
+    throw new Error("emissao_token");
   }
+  // Ficha com mais de um e-mail ("a@x.com; b@y.com", 03/12/2026): usa o primeiro e-mail válido da ficha.
+  const emailBruto = typeof dados?.email === "string" ? dados.email : "";
+  if (!emailBruto.trim()) throw new Error("emissao_email_vazio");
+  const email = emailBruto.split(/[\r\n,;\s]+/).find((e: string) =>
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)
+  );
+  if (!email) throw new Error("emissao_email_formato");
   const link = new URL(config.paginaSenha);
   link.hash = new URLSearchParams({ token: dados.token }).toString();
-  await deps.enviarEmail({ para: dados.email, link: link.href });
+  await deps.enviarEmail({ para: email, link: link.href });
 }
 
 async function idDoComprador(identidade: Identidade): Promise<string> {
@@ -292,9 +300,13 @@ export function criarPonte(config: Configuracao, deps: Dependencias) {
       ) {
         // Não espere a consulta nem a entrega para devolver a mensagem neutra.
         deps.aguardar(
-          pedirLink(config, deps, documento).catch(() =>
-            deps.avisarFalha("entrega")
-          ),
+          pedirLink(config, deps, documento).catch((erro) => {
+            // Só o tipo da falha (tempo esgotado, rede, e-mail da ficha): sem documento, e-mail ou link.
+            const m = (erro as Error)?.message ?? "";
+            deps.avisarFalha(
+              `entrega_${/^[a-z_]{1,40}$/.test(m) ? m : (erro as Error)?.name ?? "erro"}`,
+            );
+          }),
         );
       }
       return responder(202, { mensagem: mensagemLink });
