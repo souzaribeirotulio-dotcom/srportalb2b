@@ -539,7 +539,20 @@ class Sim:
                     # Senha criada no cadastro: o comprador já entra com o documento digitado e essa senha.
                     self.compradores[corpo['documento']] = {'senha': senha, 'codigo': cod, 'nome': k.get('razao_social') or 'Cliente Novo Fictício', 'fantasia': '', 'bloq': False}
                     return route.fulfill(status=200, headers=cab, content_type='application/json', body='{"resultado":"criado","senha":"gravada"}')
+                if isinstance(senha, str) and self.cenario.get('senha_auto') == 'pendente':
+                    # Ficha liberada, mas o G360 ainda não aceitou a senha: a tela tenta de novo (concluir_senha).
+                    k['auto_obs'] = 'Ficha criada com acesso liberado, mas a senha não foi gravada (link_CADASTRO_SEM_ACESSO).'
+                    return route.fulfill(status=200, headers=cab, content_type='application/json', body='{"resultado":"criado","senha":"pendente"}')
                 return route.fulfill(status=200, headers=cab, content_type='application/json', body='{"resultado":"criado","senha":"email"}')
+            if corpo.get('acao') == 'concluir_senha':
+                pend = next((c for c in self.cadastros if c['documento'] == doc and 'senha não foi gravada' in (c.get('auto_obs') or '')), None)
+                n = self.__dict__.setdefault('concluir_n', 0) + 1; self.concluir_n = n
+                senha = corpo.get('senha')
+                if pend and isinstance(senha, str) and n >= self.cenario.get('concluir_ok_em', 1):
+                    pend['auto_obs'] = 'Senha criada na nova tentativa.'
+                    self.compradores[corpo['documento']] = {'senha': senha, 'codigo': pend.get('codigo_g360') or 4242, 'nome': pend.get('razao_social') or 'Cliente Novo Fictício', 'fantasia': '', 'bloq': False}
+                    return route.fulfill(status=200, headers=cab, content_type='application/json', body='{"resultado":"criado","senha":"gravada"}')
+                return route.fulfill(status=200, headers=cab, content_type='application/json', body='{"resultado":"analise","senha":"pendente"}')
             if corpo.get('acao') == 'cadastrar' and k and self.cenario.get('auto') == 'invalido':
                 self.cadastros.remove(k)  # a função apaga o pedido de documento inválido
                 return route.fulfill(status=200, headers=cab, content_type='application/json', body='{"resultado":"documento_invalido"}')

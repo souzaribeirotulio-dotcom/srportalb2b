@@ -21,7 +21,8 @@
      a função emite o link (POST acessos/links, X-Chave-Sistema) e grava a senha na hora
      (POST acessos/senha), tudo no servidor: o token nunca vai ao navegador nem a log.
      Ficha que já existia só recebe senha por aqui no pré-cadastro ou como cliente antigo com CNPJ (abaixo).
-     Se a gravação falhar, cai no link por e-mail de sempre.
+     Se a gravação falhar (03/12/2026), a resposta traz senha "pendente": a tela, que ainda tem a senha na memória,
+     tenta de novo pela ação concluir_senha {documento, senha}. A senha nunca é guardada no servidor.
      Pré-cadastro em lote (decisão de 27/11/2026): documento que está em portal_pre_cadastro (clientes
      ativos importados pela equipe no painel) e ainda sem senha no portal → confere a ficha no G360,
      libera o acesso, grava a senha digitada e o cliente entra na hora. Opcional (portal_config
@@ -87,13 +88,16 @@ const FORMATO_SENHA = /^[!-~]{6,8}$/;
 /** Grava a senha da ficha recém-criada: emite o link no servidor e usa o token na hora.
  *  true = gravada; texto = motivo (código da API), sem token nem senha. */
 async function gravarSenhaDaFichaNova(doc: string, senha: string): Promise<true | string> {
-  // Logo depois de liberar o acesso, o G360 pode ainda responder CADASTRO_SEM_ACESSO (caso de 03/12/2026, ficha 1885):
-  // tenta de novo depois de 5 e de 10 segundos antes de deixar para a equipe.
-  let r = await gravarSenhaUmaVez(doc, senha);
-  for (const espera of [5000, 10000]) {
-    if (r !== "link_CADASTRO_SEM_ACESSO") break;
+  // Pedido da Souza Ribeiro (03/12/2026): a senha tem de ficar gravada. Falha passageira (acesso ainda não
+  // liberado, G360 lento ou fora do ar) tenta de novo depois de 5, 10, 15 e 20 segundos. O limite de links
+  // do G360 (429) e as recusas da senha não melhoram esperando: voltam na hora.
+  const passageira = (x: true | string) => x !== true && (x === "link_CADASTRO_SEM_ACESSO" || /^(link|senha)_5\d\d$/.test(x) || x.startsWith("falha_"));
+  const umaVez = () => gravarSenhaUmaVez(doc, senha).catch((e) => `falha_${(e as Error)?.name ?? "erro"}`);
+  let r = await umaVez();
+  for (const espera of [5000, 10000, 15000, 20000]) {
+    if (!passageira(r)) break;
     await new Promise((ok) => setTimeout(ok, espera));
-    r = await gravarSenhaUmaVez(doc, senha);
+    r = await umaVez();
   }
   return r;
 }
@@ -114,6 +118,43 @@ async function gravarSenhaUmaVez(doc: string, senha: string): Promise<true | str
   if (g.status === 204) { await g.body?.cancel(); return true; }
   const gc = await g.json().catch(() => null) as Record<string, unknown> | null;
   return `senha_${(gc?.erro as Record<string, unknown> | undefined)?.codigo ?? g.status}`;
+}
+
+const SEM_SENHA = "a senha não foi gravada";
+const DICA_SEM_SENHA = "A tela do cliente tenta de novo sozinha; se ele fechou, peça para preencher o Quero ser cliente de novo (entra direto).";
+
+/** Senha gravada: pedido aprovado e cliente do lote marcado. */
+async function senhaGravada(id: string, codigo: number, decididoPor: string, obs: string) {
+  await admin.from("portal_pre_cadastro").update({ senha_criada_em: new Date().toISOString() }).eq("loja", LOJA).eq("comprador_codigo", codigo);
+  await marcar(id, { codigo_g360: codigo, em_analise: false, status: "aprovado", decidido_por: decididoPor, auto_status: "criado", auto_obs: obs });
+}
+
+/** Nova tentativa pela tela do cliente (a senha só existe no navegador dele): pedido dos últimos 30 minutos,
+ *  ficha já liberada, senha ainda não gravada e cliente que nunca entrou. Uma tentativa a cada 15 segundos. */
+async function concluirSenha(documentoBruto: string, senha: string): Promise<Record<string, unknown>> {
+  const doc = docLimpo(documentoBruto);
+  const pendente = { resultado: "analise", senha: "pendente" };
+  if (!/^[A-Z0-9]{11,14}$/.test(doc)) return { resultado: "analise" };
+  const { data: rows } = await admin.from("portal_cadastros").select("id, codigo_g360, auto_em, auto_obs").eq("loja", LOJA).eq("documento", doc)
+    .not("codigo_g360", "is", null).like("auto_obs", `%${SEM_SENHA}%`).gte("auto_em", new Date(Date.now() - 30 * 60_000).toISOString()).limit(1);
+  const k = rows?.[0] as { id: string; codigo_g360: number; auto_em: string; auto_obs: string } | undefined;
+  if (!k) return { resultado: "analise" };
+  const codigo = Number(k.codigo_g360);
+  const { data: ac } = await admin.from("portal_acessos").select("comprador_codigo").eq("loja", LOJA).eq("comprador_codigo", codigo).limit(1);
+  if (ac?.length) return { resultado: "analise" };
+  if (Date.now() - Date.parse(k.auto_em) < 15_000) return pendente;
+  // O G360 travou os links deste documento (no máximo 3 a cada 15 minutos): não gasta outra tentativa antes disso.
+  if (String(k.auto_obs).includes("MUITAS_TENTATIVAS") && Date.now() - Date.parse(k.auto_em) < 15 * 60_000) return pendente;
+  await admin.from("portal_cadastros").update({ auto_em: new Date().toISOString() }).eq("id", k.id).eq("loja", LOJA);
+  const registrar = (resultado: string) => admin.from("portal_cadastro_auto_log").insert({ loja: LOJA, acao: "cadastrar", resultado: resultado.slice(0, 60) });
+  const r = await gravarSenhaDaFichaNova(doc, senha);
+  if (r !== true) {
+    await admin.from("portal_cadastros").update({ auto_obs: `${String(k.auto_obs).split(" mas ")[0]} mas ${SEM_SENHA} (${r}). ${DICA_SEM_SENHA}`.slice(0, 600), auto_em: new Date().toISOString() }).eq("id", k.id).eq("loja", LOJA);
+    await registrar(`pre_retela_senha_${r}`.slice(0, 60)); return pendente;
+  }
+  await senhaGravada(k.id, codigo, "Portal (senha na nova tentativa)", `Cliente ${codigo}: senha criada no formulário na nova tentativa automática. ${String(k.auto_obs).split(" mas ")[0]}.`.slice(0, 600));
+  await registrar("pre_retela_criado_senha");
+  return { resultado: "criado", senha: "gravada" };
 }
 
 async function sair(token: string) {
@@ -141,6 +182,15 @@ Deno.serve(async (req) => {
     catch (e) {
       console.warn("cadastro-g360: falha no cadastro", String((e as Error)?.message ?? "").slice(0, 120));
       return json(200, { resultado: "analise" });
+    }
+  }
+  if (corpo.acao === "concluir_senha") {
+    const senha = typeof corpo.senha === "string" && FORMATO_SENHA.test(corpo.senha) ? corpo.senha : null;
+    if (!senha) return json(400, { mensagem: "Pedido inválido." });
+    try { return json(200, await concluirSenha(String(corpo.documento ?? ""), senha)); }
+    catch (e) {
+      console.warn("cadastro-g360: falha ao concluir a senha", String((e as Error)?.message ?? "").slice(0, 120));
+      return json(200, { resultado: "analise", senha: "pendente" });
     }
   }
   if (corpo.acao !== "testar") return json(400, { mensagem: "Ação desconhecida." });
@@ -281,12 +331,10 @@ async function liberarESenha(id: string, k: Record<string, unknown>, doc: string
     let r: true | string;
     try { r = await gravarSenhaDaFichaNova(doc, senha); } catch (e) { r = `falha_${(e as Error)?.name ?? "erro"}`; }
     if (r !== true) {
-      await marcar(id, { codigo_g360: codigo, auto_status: "revisar", auto_obs: `${rotulo}: acesso liberado, mas a senha não foi gravada (${r}). Gere o link pela ficha ${codigo}.` });
-      await registrar(`${pre}senha_${r}`.slice(0, 60)); return analise;
+      await marcar(id, { codigo_g360: codigo, auto_status: "revisar", auto_obs: `${rotulo}: acesso liberado, mas ${SEM_SENHA} (${r}). ${DICA_SEM_SENHA}` });
+      await registrar(`${pre}senha_${r}`.slice(0, 60)); return { resultado: "analise", senha: "pendente" };
     }
-    const agora = new Date().toISOString();
-    await admin.from("portal_pre_cadastro").update({ senha_criada_em: agora }).eq("loja", LOJA).eq("comprador_codigo", codigo);
-    await marcar(id, { codigo_g360: codigo, em_analise: false, status: "aprovado", decidido_por: lote ? "Portal (pré-cadastro)" : "Portal (cliente antigo)", auto_status: "criado", auto_obs: lote ? `Cliente ${codigo} do pré-cadastro: acesso liberado e senha criada no formulário.` : `Cliente antigo ${codigo} (já tinha ficha no G360): acesso liberado e senha criada no formulário. Confira a tabela de preço dele.` });
+    await senhaGravada(id, codigo, lote ? "Portal (pré-cadastro)" : "Portal (cliente antigo)", lote ? `Cliente ${codigo} do pré-cadastro: acesso liberado e senha criada no formulário.` : `Cliente antigo ${codigo} (já tinha ficha no G360): acesso liberado e senha criada no formulário. Confira a tabela de preço dele.`);
     await registrar(pre + "criado_senha");
     return { resultado: "criado", senha: "gravada" };
   }
@@ -542,6 +590,9 @@ async function processar(id: string, k: Record<string, unknown>, doc: string, or
         return { resultado: "criado", senha: "gravada" };
       }
       await registrar(`senha_${r}`.slice(0, 60));
+      // A tela continua com a senha e tenta de novo (concluir_senha); nada de e-mail no meio do caminho.
+      await marcar(id, { auto_status: "revisar", auto_obs: `Ficha ${codigo} criada com acesso liberado, mas ${SEM_SENHA} (${r}). ${DICA_SEM_SENHA}${cpf ? " CPF: confira RG e nome no G360." : ""}${catObs}` });
+      return { resultado: "criado", senha: "pendente" };
     }
     const p = await pedirLink(doc, origem);
     if (p.status !== 202) await marcar(id, { auto_obs: `Ficha ${codigo} criada com acesso liberado, mas o link de senha não saiu (${p.status}). Gere pela ficha.${catObs}` });

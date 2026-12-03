@@ -9,7 +9,7 @@ import { metaEvento } from '../estado/meta.js';
 import { codigoExecutivoGuardado } from '../estado/executivo.js';
 import { vendedorDoLink } from '../estado/vendedor-link.js';
 import { supabaseComprador, LOJA } from '../api/supabase.js';
-import { cadastroAutomatico } from '../api/cadastroauto.js';
+import { cadastroAutomatico, concluirSenha } from '../api/cadastroauto.js';
 import { guardarDocCadastro } from '../estado/doccadastro.js';
 import { pedirLink, ErroPonte, MENSAGEM_PONTE_FALHOU } from '../api/ponte.js';
 import { $, esc, abrirModal, fecharModal } from './comum.js';
@@ -402,6 +402,38 @@ export function abrirCadastro(ctx, { jaCliente = false } = {}) {
     // Aviso para os gestores só depois do cadastro automático: "cliente cadastrado" ou "para aprovar".
     avisarEvento('cadastro');
     metaEvento('lead', { documento: d.documento });
+    if (auto.senha === 'pendente' && senha) {
+      // Ficha liberada, mas o G360 ainda não aceitou a senha (03/12/2026): a senha fica só na memória desta tela
+      // e a tela tenta de novo sozinha depois de 30 s e de 1 min. Depois disso, o botão Tentar de novo.
+      const mostrar = (titulo, texto, botao) => {
+        $('cadBox').innerHTML = `<div class="ok cad-criando" role="status" aria-live="polite">${botao ? '<div class="ic2">⏳</div>' : '<div class="ic2 cad-pontos" aria-hidden="true"><i></i><i></i><i></i></div>'}
+          <h3>${titulo}</h3><p>${texto}</p>${botao ? '' : '<small class="hint">Não feche esta tela.</small>'}</div>
+          ${botao ? '<div class="act" style="justify-content:center"><button type="button" class="btn pri" id="kTentar">Tentar de novo</button></div>' : ''}`;
+      };
+      const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
+      let gravou = false;
+      for (const ms of [30000, 60000]) {
+        mostrar('Estamos finalizando o seu acesso', 'O sistema está terminando de liberar a sua senha. Isso pode levar até 2 minutos.', false);
+        await esperar(ms);
+        if (!$('mCad')?.classList.contains('open')) break; // fechou a tela: a senha sai da memória
+        gravou = await concluirSenha(d.documento, senha);
+        if (gravou) break;
+      }
+      while (!gravou && $('mCad')?.classList.contains('open')) {
+        mostrar('Ainda não conseguimos concluir', 'O seu cadastro está liberado, falta só gravar a senha. Toque em Tentar de novo em alguns instantes.', true);
+        const clicou = await new Promise((ok) => {
+          const bt = $('kTentar'); if (!bt) { ok(false); return; }
+          // Fechou a tela sem tocar: para de esperar e a senha sai da memória.
+          const vigia = setInterval(() => { if (!$('mCad')?.classList.contains('open') || !document.body.contains(bt)) { clearInterval(vigia); ok(false); } }, 1500);
+          bt.onclick = () => { clearInterval(vigia); ok(true); };
+        });
+        if (!clicou) break;
+        mostrar('Tentando de novo…', 'Só um instante.', false);
+        gravou = await concluirSenha(d.documento, senha);
+      }
+      if (gravou) auto = { resultado: 'criado', senha: 'gravada' };
+      else { senha = null; return; }
+    }
     if (auto.resultado === 'criado' && auto.senha === 'gravada' && senha) {
       // Ficha e senha criadas: entra direto, como no login comum (sem e-mail de confirmação).
       esquecerCadastroEmAnalise(); window.dispatchEvent(new Event('g360:cadastro-enviado'));
