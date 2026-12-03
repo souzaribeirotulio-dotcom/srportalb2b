@@ -137,9 +137,21 @@ async function executar(acao: string, d: Record<string, unknown>, op: Operador, 
     }
     // Exportação de clientes do G360 (03/12/2026): só entram os novos; quem já está na carteira não muda.
     if (d.so_novos === true) {
-      const { data: novos, error } = await admin.from("portal_pre_cadastro").upsert(linhas, { onConflict: "loja,comprador_codigo", ignoreDuplicates: true }).select("comprador_codigo");
+      // Documento que já está na carteira com OUTRO código fica de fora: senão o cliente que hoje entra direto
+      // passaria a ter duas fichas na carteira e cairia para a equipe no cadastro.
+      const docs = [...new Set(linhas.map((l) => l.documento))];
+      const jaTem = new Map<string, number>();
+      for (let i = 0; i < docs.length; i += 300) {
+        const { data, error } = await admin.from("portal_pre_cadastro").select("documento, comprador_codigo").eq("loja", loja).in("documento", docs.slice(i, i + 300));
+        if (error) throw error;
+        for (const r of data ?? []) jaTem.set(String(r.documento), Number(r.comprador_codigo));
+      }
+      const entram = linhas.filter((l) => !jaTem.has(l.documento) || jaTem.get(l.documento) === l.comprador_codigo);
+      const outraFicha = linhas.length - entram.length;
+      if (!entram.length) return [200, { gravados: linhas.length, novos: 0, outra_ficha: outraFicha }];
+      const { data: novos, error } = await admin.from("portal_pre_cadastro").upsert(entram, { onConflict: "loja,comprador_codigo", ignoreDuplicates: true }).select("comprador_codigo");
       if (error) throw error;
-      return [200, { gravados: linhas.length, novos: novos?.length ?? 0 }];
+      return [200, { gravados: linhas.length, novos: novos?.length ?? 0, outra_ficha: outraFicha }];
     }
     // Reimportar o mesmo cliente atualiza os dados, mas não apaga o andamento (acesso e senha).
     const { error } = await admin.from("portal_pre_cadastro").upsert(linhas, { onConflict: "loja,comprador_codigo" });

@@ -335,14 +335,14 @@ export function desenharPreCadastro(o) {
       }));
       const codigos = new Set(clientes.map((c) => c.codigo));
       const semCliente = itens.filter((i) => !codigos.has(i.codigo)).length;
-      let novos = 0;
+      let novos = 0; let outraFicha = 0;
       try {
         for (let i = 0; i < clientes.length; i += 500) {
           b.textContent = `Clientes ${Math.min(i + 500, clientes.length)} de ${clientes.length}…`;
           const r = await o.pre('pre_importar_clientes', arqs.c.g360
             ? { lote: `g360_${inicio}`, so_novos: true, clientes: clientes.slice(i, i + 500) }
             : { lote: `lote_${inicio}`, clientes: clientes.slice(i, i + 500) });
-          novos += Number(r?.novos ?? 0);
+          novos += Number(r?.novos ?? 0); outraFicha += Number(r?.outra_ficha ?? 0);
         }
         const validos = itens.filter((i) => codigos.has(i.codigo));
         for (let i = 0; i < validos.length; i += 1200) {
@@ -354,7 +354,7 @@ export function desenharPreCadastro(o) {
       box.innerHTML = ''; box.dataset.tipo = '';
       await carregar();
       if (arqs.c.g360) {
-        $('preBox').innerHTML = `<div class="okmsg">Exportação do G360: ${novos.toLocaleString('pt-BR')} clientes novos entraram na carteira; ${(clientes.length - novos).toLocaleString('pt-BR')} já estavam e não mudaram${arqs.c.fora ? `; ${arqs.c.fora.toLocaleString('pt-BR')} sem CPF/CNPJ válido ficaram de fora` : ''}${itens.length ? `. ${itens.length.toLocaleString('pt-BR')} itens de Produtos recorrentes importados` : ''}.</div>`;
+        $('preBox').innerHTML = `<div class="okmsg">Exportação do G360: ${novos.toLocaleString('pt-BR')} clientes novos entraram na carteira; ${(clientes.length - novos - outraFicha).toLocaleString('pt-BR')} já estavam e não mudaram${outraFicha ? `; ${outraFicha.toLocaleString('pt-BR')} ficaram de fora porque o CPF/CNPJ já está na carteira com outra ficha` : ''}${arqs.c.fora ? `; ${arqs.c.fora.toLocaleString('pt-BR')} sem CPF/CNPJ válido ficaram de fora` : ''}${itens.length ? `. ${itens.length.toLocaleString('pt-BR')} itens de Produtos recorrentes importados` : ''}.</div>`;
         return;
       }
       $('preBox').innerHTML = `<div class="okmsg">Importado: ${clientes.length.toLocaleString('pt-BR')} clientes e ${itens.length.toLocaleString('pt-BR')} itens de Produtos recorrentes${semCliente ? ` (${semCliente} itens sem cliente no arquivo 1 ficaram de fora)` : ''}. Agora clique em "❄ Congelar no G360".</div>`;
