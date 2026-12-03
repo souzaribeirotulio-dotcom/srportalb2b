@@ -135,6 +135,12 @@ async function executar(acao: string, d: Record<string, unknown>, op: Operador, 
         curva: ["A", "B", "C"].includes(texto(c.curva, 1).toUpperCase()) ? texto(c.curva, 1).toUpperCase() : null,
         faturamento: Number.isFinite(Number(c.faturamento)) && Number(c.faturamento) >= 0 ? Math.round(Number(c.faturamento) * 100) / 100 : null });
     }
+    // Exportação de clientes do G360 (03/12/2026): só entram os novos; quem já está na carteira não muda.
+    if (d.so_novos === true) {
+      const { data: novos, error } = await admin.from("portal_pre_cadastro").upsert(linhas, { onConflict: "loja,comprador_codigo", ignoreDuplicates: true }).select("comprador_codigo");
+      if (error) throw error;
+      return [200, { gravados: linhas.length, novos: novos?.length ?? 0 }];
+    }
     // Reimportar o mesmo cliente atualiza os dados, mas não apaga o andamento (acesso e senha).
     const { error } = await admin.from("portal_pre_cadastro").upsert(linhas, { onConflict: "loja,comprador_codigo" });
     if (error) throw error;

@@ -44,6 +44,30 @@ export function lerCsv(texto) {
   return resto.map((l) => Object.fromEntries(nomes.map((n, i) => [n, (l[i] ?? '').trim()])));
 }
 
+/** Arquivo em UTF-8 ou no padrão do Excel/G360 (Windows-1252, com acentos). */
+async function textoArquivo(f) {
+  const buf = await f.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return new TextDecoder('windows-1252').decode(buf); }
+}
+const chaveCol = (n) => semAcento(n).replace(/[^a-z0-9]/g, '');
+/** Exportação de clientes do G360 (Código; CPF/CNPJ; Nome; …; Cidade; …) no formato do arquivo 1 do lote. null = não é. */
+export function clientesDoG360(linhas) {
+  if (!linhas.length) return null;
+  const mapa = Object.fromEntries(Object.keys(linhas[0]).map((k) => [chaveCol(k), k]));
+  const k = (n) => mapa[n];
+  if (!k('codigo') || !k('cpfcnpj') || !k('nome')) return null;
+  return linhas.map((r) => ({
+    cod_cliente: r[k('codigo')] ?? '', cnpj_cpf: r[k('cpfcnpj')] ?? '', cliente: r[k('nomefantasia')] || r[k('nome')] || '',
+    cidade: r[k('cidade')] ?? '', bairro: r[k('bairro')] ?? '', ultima_compra: '',
+    vendedores: [r[k('vendedor')], r[k('vendedor2')]].filter((v) => v && v.trim()).join(', '),
+  }));
+}
+/** Linha de cliente que dá para importar: código numérico e CPF (11) ou CNPJ (14), letras e números. */
+export function clienteValido(r) {
+  const doc = String(r.cnpj_cpf || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return /^[1-9]\d*$/.test(String(r.cod_cliente || '').trim()) && (doc.length === 11 || doc.length === 14);
+}
+
 /**
  * o: { alvo, pre(acao, dados) (função precadastro-g360), token(), limiteMargem(), montarLista(cliente), painelCondicoes(alvo, codigo), aoSessaoEncerrada(e) }
  */
@@ -263,10 +287,10 @@ export function desenharPreCadastro(o) {
     box.dataset.tipo = 'imp';
     const hoje = new Date().toISOString().slice(0, 10); const f = new Date(); f.setDate(f.getDate() + 60);
     box.innerHTML = `<div class="panel" style="margin:12px 0 0;padding:12px 14px">
-      <b>📥 Importar lote</b><small class="hint" style="display:block;margin:2px 0 8px">Os arquivos são lidos aqui no navegador. Importar de novo não duplica nada e não desfaz o que já foi congelado.</small>
+      <b>📥 Importar lote</b><small class="hint" style="display:block;margin:2px 0 8px">Os arquivos são lidos aqui no navegador. Importar de novo não duplica nada e não desfaz o que já foi congelado. Com a exportação de clientes do G360, só entram os clientes que ainda não estão na carteira; os que já estão não mudam.</small>
       <div class="row" style="gap:10px;flex-wrap:wrap">
-        <label class="btn sec" style="height:40px;display:inline-flex;align-items:center;cursor:pointer">1. Clientes_para_Cadastro.csv<input type="file" id="preArqC" accept=".csv,text/csv" hidden></label>
-        <label class="btn sec" style="height:40px;display:inline-flex;align-items:center;cursor:pointer">2. Minha_Lista_e_Precos_Congelados.csv<input type="file" id="preArqL" accept=".csv,text/csv" hidden></label></div>
+        <label class="btn sec" style="height:40px;display:inline-flex;align-items:center;cursor:pointer">1. Clientes (lote ou exportação do G360)<input type="file" id="preArqC" accept=".csv,text/csv" hidden></label>
+        <label class="btn sec" style="height:40px;display:inline-flex;align-items:center;cursor:pointer">2. Minha_Lista_e_Precos_Congelados.csv (opcional)<input type="file" id="preArqL" accept=".csv,text/csv" hidden></label></div>
       <div class="hint" id="preArqs" style="margin:6px 0"></div>
       <div class="row" style="align-items:flex-end;gap:12px;flex-wrap:wrap">
         <label class="hint" style="margin:0">Preço congelado de <input type="date" id="preIni" value="${hoje}"></label>
@@ -275,15 +299,23 @@ export function desenharPreCadastro(o) {
       <div id="preImpRes" aria-live="polite"></div></div>`;
     const arqs = { c: null, l: null };
     const ver = () => {
-      $('preArqs').innerHTML = [arqs.c ? `✓ ${arqs.c.linhas.length.toLocaleString('pt-BR')} clientes` : '', arqs.l ? `✓ ${arqs.l.linhas.length.toLocaleString('pt-BR')} itens de Produtos recorrentes` : ''].filter(Boolean).join(' · ');
-      $('preImpOk').disabled = !(arqs.c && arqs.l);
+      $('preArqs').innerHTML = [arqs.c ? `✓ ${arqs.c.linhas.length.toLocaleString('pt-BR')} clientes${arqs.c.g360 ? ' (exportação do G360)' : ''}${arqs.c.fora ? ` · ${arqs.c.fora.toLocaleString('pt-BR')} sem CPF/CNPJ válido ficam de fora` : ''}` : '', arqs.l ? `✓ ${arqs.l.linhas.length.toLocaleString('pt-BR')} itens de Produtos recorrentes` : ''].filter(Boolean).join(' · ');
+      $('preImpOk').disabled = !arqs.c;
     };
     const ler = (id, tipo, colunas) => $(id).addEventListener('change', async (e) => {
       const f2 = e.target.files?.[0]; e.target.value = ''; if (!f2) return;
-      const linhas = lerCsv(await f2.text());
+      let linhas = lerCsv(await textoArquivo(f2));
+      const g360 = tipo === 'c' ? clientesDoG360(linhas) : null;
+      if (g360) linhas = g360;
       const faltam = colunas.filter((k) => !(linhas[0] && k in linhas[0]));
       if (!linhas.length || faltam.length) { $('preImpRes').innerHTML = `<div class="okmsg bad">Este não é o arquivo ${tipo === 'c' ? '1 (clientes)' : '2 (Produtos recorrentes e preços)'}${faltam.length ? `: faltam as colunas ${esc(faltam.join(', '))}` : ''}.</div>`; return; }
-      $('preImpRes').innerHTML = ''; arqs[tipo] = { linhas }; ver();
+      $('preImpRes').innerHTML = '';
+      if (tipo === 'c') {
+        const ok = linhas.filter(clienteValido);
+        if (!ok.length) { $('preImpRes').innerHTML = '<div class="okmsg bad">Nenhum cliente com código e CPF/CNPJ válidos neste arquivo.</div>'; return; }
+        arqs.c = { linhas: ok, g360: !!g360, fora: linhas.length - ok.length };
+      } else arqs[tipo] = { linhas };
+      ver();
     });
     ler('preArqC', 'c', ['cod_cliente', 'cliente', 'cnpj_cpf', 'cidade', 'ultima_compra']);
     ler('preArqL', 'l', ['cod_cliente', 'produto_id_portal', 'sku', 'unidade', 'congelar', 'preco_congelado', 'data_ultima_venda']);
@@ -291,7 +323,7 @@ export function desenharPreCadastro(o) {
       const inicio = $('preIni').value; const fim = $('preFim').value; const res = $('preImpRes');
       if (!inicio || !fim || fim < inicio) { res.innerHTML = '<div class="okmsg bad">A data final precisa ser igual ou depois da inicial.</div>'; return; }
       const b = $('preImpOk'); b.disabled = true;
-      const itens = arqs.l.linhas.filter((r) => /^\d+$/.test(r.produto_id_portal)).map((r) => ({
+      const itens = (arqs.l?.linhas || []).filter((r) => /^\d+$/.test(r.produto_id_portal)).map((r) => ({
         codigo: Number(r.cod_cliente), produto_id: Number(r.produto_id_portal), sku: r.sku, unidade: r.unidade,
         congelar: r.congelar === 'SIM', valor: valorPonto(r.preco_congelado), nf: r.nf_ultima_venda, data: isoDeBr(r.data_ultima_venda),
       }));
@@ -303,10 +335,14 @@ export function desenharPreCadastro(o) {
       }));
       const codigos = new Set(clientes.map((c) => c.codigo));
       const semCliente = itens.filter((i) => !codigos.has(i.codigo)).length;
+      let novos = 0;
       try {
         for (let i = 0; i < clientes.length; i += 500) {
           b.textContent = `Clientes ${Math.min(i + 500, clientes.length)} de ${clientes.length}…`;
-          await o.pre('pre_importar_clientes', { lote: `lote_${inicio}`, clientes: clientes.slice(i, i + 500) });
+          const r = await o.pre('pre_importar_clientes', arqs.c.g360
+            ? { lote: `g360_${inicio}`, so_novos: true, clientes: clientes.slice(i, i + 500) }
+            : { lote: `lote_${inicio}`, clientes: clientes.slice(i, i + 500) });
+          novos += Number(r?.novos ?? 0);
         }
         const validos = itens.filter((i) => codigos.has(i.codigo));
         for (let i = 0; i < validos.length; i += 1200) {
@@ -314,9 +350,13 @@ export function desenharPreCadastro(o) {
           await o.pre('pre_importar_itens', { inicio, fim, itens: validos.slice(i, i + 1200) });
         }
       } catch (e) { b.disabled = false; b.textContent = 'Importar'; res.innerHTML = `<div class="okmsg bad">Parou no meio: ${esc(e.message)}. Pode importar de novo: o que já entrou não duplica.</div>`; return; }
-      toast('Lote importado ✓');
+      toast(arqs.c.g360 ? 'Clientes importados ✓' : 'Lote importado ✓');
       box.innerHTML = ''; box.dataset.tipo = '';
       await carregar();
+      if (arqs.c.g360) {
+        $('preBox').innerHTML = `<div class="okmsg">Exportação do G360: ${novos.toLocaleString('pt-BR')} clientes novos entraram na carteira; ${(clientes.length - novos).toLocaleString('pt-BR')} já estavam e não mudaram${arqs.c.fora ? `; ${arqs.c.fora.toLocaleString('pt-BR')} sem CPF/CNPJ válido ficaram de fora` : ''}${itens.length ? `. ${itens.length.toLocaleString('pt-BR')} itens de Produtos recorrentes importados` : ''}.</div>`;
+        return;
+      }
       $('preBox').innerHTML = `<div class="okmsg">Importado: ${clientes.length.toLocaleString('pt-BR')} clientes e ${itens.length.toLocaleString('pt-BR')} itens de Produtos recorrentes${semCliente ? ` (${semCliente} itens sem cliente no arquivo 1 ficaram de fora)` : ''}. Agora clique em "❄ Congelar no G360".</div>`;
     };
   }
