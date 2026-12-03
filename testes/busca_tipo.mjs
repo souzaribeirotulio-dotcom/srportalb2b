@@ -9,3 +9,6 @@ const r=buscarLocal('cabo vassoura').map(x=>x.nome);
 const i=r.findIndex(n=>n.startsWith('Vassoura'));
 const ok=r.slice(0,4).every(n=>n.startsWith('Cabo'))&&i===4&&!r.some(n=>n.includes('Hdmi'));
 console.log(ok?'busca pelo tipo: todos os testes passaram.':'FALHOU: '+r.join(' | '));if(!ok)process.exit(1);
+const s1=buscarLocal('cabo').map(x=>x.nome); const j=s1.findIndex(n=>n.startsWith('Vassoura'));
+if(!(j>0&&s1.slice(0,j).every(n=>n.startsWith('Cabo'))&&s1.slice(j).every(n=>!n.startsWith('Cabo')))){console.log('FALHOU cabo: '+s1.join(' | '));process.exit(1);}
+console.log('cabo sozinho: ok');

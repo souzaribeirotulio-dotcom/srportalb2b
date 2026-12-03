@@ -260,7 +260,8 @@ export function buscarLocal(consulta, opcoes = {}) {
   // A palavra digitada vale mais que o sinônimo: em "fibra", as fibras vêm antes das esponjas Scotch-Brite
   // (sinônimo "scotch brite" = "fibra" cadastrado no painel). O sinônimo entra, mas numa faixa abaixo.
   variacoes(consulta).forEach((v, i) => {
-    for (const r0 of buscarUma(v, opcoes)) {
+    // O bônus do tipo (primeira palavra) só vale para o que a pessoa digitou, não para o sinônimo.
+    for (const r0 of buscarUma(v, { ...opcoes, tipo: i === 0 })) {
       const r = i === 0 || r0.pontos >= 1000 ? r0 : { ...r0, pontos: r0.pontos * 0.7 };
       if (!melhor.has(r.codigo) || melhor.get(r.codigo).pontos < r.pontos) melhor.set(r.codigo, r);
     }
@@ -268,7 +269,7 @@ export function buscarLocal(consulta, opcoes = {}) {
   return [...melhor.values()].sort((a, b) => b.pontos - a.pontos || a.nome.localeCompare(b.nome, 'pt')).slice(0, opcoes.max || 150);
 }
 
-function buscarUma(consulta, { categoria = '', max = 150 } = {}) {
+function buscarUma(consulta, { categoria = '', max = 150, tipo = true } = {}) {
   if (!indice) return [];
   // "alcool70" → "alcool 70": letra colada em número vira duas palavras (códigos como "P-110" não passam por aqui).
   // O tamanho ("luva nitrilica p") não é exigido: ele sobe quem é do tamanho, e os outros tamanhos vêm logo depois.
@@ -291,7 +292,7 @@ function buscarUma(consulta, { categoria = '', max = 150 } = {}) {
     if (tams.length && tams.some((t) => it.tam.has(t))) soma += 12;
     // A primeira palavra costuma ser o tipo do produto ("cabo vassoura" = um cabo). Quem começa com ela vem antes
     // de quem só a tem no meio ("Vassoura ... com Cabo"). Pedido da Souza Ribeiro em 03/12/2026.
-    const doTipo = qs.length >= 2 && qs[0].length >= 3 && pontoPalavra(qs[0], it.palavras.slice(0, 1)) >= 4;
+    const doTipo = tipo && qs[0].length >= 3 && pontoPalavra(qs[0], it.palavras.slice(0, 1)) >= 4;
     if (bateu === qs.length) res.push({ ...it, pontos: soma + 10 + (doTipo ? 20 : 0), doTipo });
     else {
       if (doTipo) tipos.push({ ...it, pontos: 26 + soma, doTipo });
