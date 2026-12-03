@@ -143,6 +143,10 @@ async function concluirSenha(documentoBruto: string, senha: string): Promise<Rec
   const { data: ac } = await admin.from("portal_acessos").select("comprador_codigo").eq("loja", LOJA).eq("comprador_codigo", codigo).limit(1);
   if (ac?.length) return { resultado: "analise" };
   if (Date.now() - Date.parse(k.auto_em) < 15_000) return pendente;
+  // Recusa que não melhora esperando (sem e-mail, documento não localizado...): não tenta de novo, porque cada
+  // pedido de link conta no limite do G360 (3 por documento a cada 15 minutos), mesmo os recusados (03/12/2026).
+  const motivo = /\((link_[A-Z_0-9]+|senha_[A-Z_0-9]+|falha_[A-Za-z]+)\)/.exec(String(k.auto_obs))?.[1] ?? "";
+  if (motivo && !/MUITAS_TENTATIVAS/.test(motivo) && !(motivo === "link_CADASTRO_SEM_ACESSO" || /^(link|senha)_5\d\d$/.test(motivo) || motivo.startsWith("falha_"))) return { resultado: "analise" };
   // O G360 travou os links deste documento (no máximo 3 a cada 15 minutos): não gasta outra tentativa antes disso.
   if (String(k.auto_obs).includes("MUITAS_TENTATIVAS") && Date.now() - Date.parse(k.auto_em) < 15 * 60_000) return pendente;
   await admin.from("portal_cadastros").update({ auto_em: new Date().toISOString() }).eq("id", k.id).eq("loja", LOJA);
