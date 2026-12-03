@@ -87,6 +87,17 @@ const FORMATO_SENHA = /^[!-~]{6,8}$/;
 /** Grava a senha da ficha recém-criada: emite o link no servidor e usa o token na hora.
  *  true = gravada; texto = motivo (código da API), sem token nem senha. */
 async function gravarSenhaDaFichaNova(doc: string, senha: string): Promise<true | string> {
+  // Logo depois de liberar o acesso, o G360 pode ainda responder CADASTRO_SEM_ACESSO (caso de 03/12/2026, ficha 1885):
+  // tenta de novo depois de 5 e de 10 segundos antes de deixar para a equipe.
+  let r = await gravarSenhaUmaVez(doc, senha);
+  for (const espera of [5000, 10000]) {
+    if (r !== "link_CADASTRO_SEM_ACESSO") break;
+    await new Promise((ok) => setTimeout(ok, espera));
+    r = await gravarSenhaUmaVez(doc, senha);
+  }
+  return r;
+}
+async function gravarSenhaUmaVez(doc: string, senha: string): Promise<true | string> {
   const chaveSistema = Deno.env.get("G360_CHAVE_SISTEMA")?.trim() ?? "";
   if (!chaveSistema || chaveSistema === "<preencha>") return "sem_chave";
   const l = await fetch(base + "acessos/links", {
