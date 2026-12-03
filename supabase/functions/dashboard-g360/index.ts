@@ -67,8 +67,19 @@ Deno.serve(async (req) => {
     if (ep) throw ep;
     if (!(perms || []).includes("vendas")) return res(403, { mensagem: "Você não tem acesso ao painel de vendas." });
     const ehAdmin = (perms || []).includes("permissoes");
-    const restrita = dm?.carteira?.restrita === true;
-    const meusCod: number[] = (Array.isArray(dm?.carteira?.vendedores) ? dm.carteira.vendedores : []).map((v: { codigo?: unknown }) => Number(v?.codigo)).filter((n: number) => Number.isSafeInteger(n) && n > 0);
+    let restrita = dm?.carteira?.restrita === true;
+    let meusCod: number[] = (Array.isArray(dm?.carteira?.vendedores) ? dm.carteira.vendedores : []).map((v: { codigo?: unknown }) => Number(v?.codigo)).filter((n: number) => Number.isSafeInteger(n) && n > 0);
+    let meusNomes: string[] = (Array.isArray(dm?.carteira?.vendedores) ? dm.carteira.vendedores : []).map((v: { nome?: unknown }) => String(v?.nome ?? "")).filter(Boolean);
+    // "Vendedores que vê" do painel (03/12/2026): só restringe. Com a lista, a ficha do G360 não amplia o recorte.
+    const { data: permV, error: epv } = await admin.rpc("painel_vendedores_permitidos", { p_loja: LOJA, p_codigo: codigoOp });
+    if (epv) throw epv;
+    if (Array.isArray(permV) && permV.length) {
+      const ok = new Set(permV.map(Number));
+      const { data: nomesV } = await admin.from("portal_cliente_vendedor").select("vendedor_codigo, vendedor_nome").eq("loja", LOJA).in("vendedor_codigo", [...ok]).limit(2000);
+      meusCod = restrita ? meusCod.filter((c) => ok.has(c)) : [...ok];
+      meusNomes = meusCod.map((c) => String((nomesV ?? []).find((x) => Number(x.vendedor_codigo) === c)?.vendedor_nome ?? `Vendedor ${c}`));
+      restrita = false;
+    }
 
     // Períodos (dias corridos, horário de Brasília): atual e o anterior de mesmo tamanho
     const agora = new Date();
@@ -207,7 +218,7 @@ Deno.serve(async (req) => {
 
     return res(200, { dados: {
       dias, inicio: inicio.toISOString(),
-      recorte: ehAdmin ? null : { vendedores: (Array.isArray(dm?.carteira?.vendedores) ? dm.carteira.vendedores : []).map((v: { nome?: unknown }) => String(v?.nome ?? "")).filter(Boolean) },
+      recorte: ehAdmin ? null : { vendedores: meusNomes },
       valor: r2(valor), pedidos: atual.length, ticket: atual.length ? r2(valor / atual.length) : 0,
       clientes: cli.size,
       clientes_entraram: acessosMeus.filter((a) => a.ultimo_em >= inicio.toISOString()).length,

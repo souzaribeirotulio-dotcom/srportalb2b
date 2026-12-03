@@ -449,7 +449,11 @@ async function desenharPermissoes(msg = '') {
     <div class="perm-lista">${operadores.map((o) => `<div class="perm-op" data-cod="${Number(o.codigo)}">
       <div class="perm-nm"><b>${esc(o.nome || o.usuario || `Usuário ${o.codigo}`)}</b><small>${o.usuario ? `${esc(o.usuario)} · ` : ''}cód. ${Number(o.codigo)}${o.codigo === eu ? ' · você' : ''}${o.definidas ? '' : ' · nada liberado ainda'}${o.visto_em ? ` · entrou em ${esc(new Date(o.visto_em).toLocaleDateString('pt-BR'))}` : ''}</small></div>
       <div class="perm-ch">${caixas(o.permissoes, (k) => o.codigo === eu && k === 'permissoes')}</div>
-      <div class="perm-ac"><button class="btn pri" type="button" data-salvar disabled>Salvar</button><span class="hint" data-st style="margin:0"></span></div></div>`).join('') || vazio('Ninguém entrou no painel ainda.')}</div>`;
+      <div class="perm-ac"><button class="btn pri" type="button" data-salvar disabled>Salvar</button><span class="hint" data-st style="margin:0"></span></div>
+      ${(permsDados.vendedores || []).length ? `<details class="perm-vend"><summary>Vendedores que vê: <b data-vresumo>${esc((o.vendedores || []).length ? (permsDados.vendedores.filter((v) => o.vendedores.includes(v.codigo)).map((v) => v.nome).join(', ') || 'nenhum') : 'todos os que o G360 libera')}</b></summary>
+        <p class="hint">Marque só os vendedores cujos clientes esta pessoa pode ver nas abas Clientes, Vendas, Negociações e Produtos recorrentes. Sem nada marcado, valem os que o G360 libera para ela. Isto só restringe: o que o G360 não libera continua bloqueado.</p>
+        <div class="perm-ch">${permsDados.vendedores.map((v) => `<label class="perm-c"><input type="checkbox" data-v value="${Number(v.codigo)}" ${(o.vendedores || []).includes(v.codigo) ? 'checked' : ''}><span>${esc(v.nome)}</span></label>`).join('')}</div>
+        <div class="perm-ac"><button class="btn pri" type="button" data-salvar-v disabled>Salvar vendedores</button><span class="hint" data-stv style="margin:0"></span></div></details>` : ''}</div>`).join('') || vazio('Ninguém entrou no painel ainda.')}</div>`;
   const marcadas = (card) => [...card.querySelectorAll('.perm-ch input')].filter((i) => i.checked).map((i) => i.value);
   $('permNovoOk').onclick = async () => {
     const card = $('permNovo'); const st = card.querySelector('[data-st]'); const usu = $('permUsu').value.trim();
@@ -473,10 +477,25 @@ async function desenharPermissoes(msg = '') {
   });
   alvo.querySelectorAll('.perm-op[data-cod]').forEach((card) => {
     const bt = card.querySelector('[data-salvar]');
-    card.querySelectorAll('input').forEach((i) => i.addEventListener('change', () => { bt.disabled = false; card.querySelector('[data-st]').textContent = 'Alterações não salvas'; }));
+    card.querySelectorAll('.perm-ch input:not([data-v])').forEach((i) => i.addEventListener('change', () => { bt.disabled = false; card.querySelector('[data-st]').textContent = 'Alterações não salvas'; }));
+    const btV = card.querySelector('[data-salvar-v]');
+    if (btV) {
+      card.querySelectorAll('input[data-v]').forEach((i) => i.addEventListener('change', () => { btV.disabled = false; card.querySelector('[data-stv]').textContent = 'Alterações não salvas'; }));
+      btV.onclick = async () => {
+        const vendedores = [...card.querySelectorAll('input[data-v]')].filter((i) => i.checked).map((i) => Number(i.value));
+        btV.disabled = true; btV.textContent = 'Salvando…';
+        try {
+          await chamarPermissoes(op.token, 'salvar_vendedores', { codigo: Number(card.dataset.cod), vendedores });
+          desenharPermissoes('Vendedores salvos ✓ Valem em até 1 minuto, quando a pessoa abrir o painel de novo.');
+        } catch (e) {
+          if (e.status === 401) { encerrarOperador(e.message); return; }
+          btV.disabled = false; btV.textContent = 'Salvar vendedores'; card.querySelector('[data-stv]').textContent = e.message;
+        }
+      };
+    }
     bt.onclick = async () => {
       const codigo = Number(card.dataset.cod);
-      const lista = [...card.querySelectorAll('input')].filter((i) => i.checked).map((i) => i.value);
+      const lista = [...card.querySelectorAll('.perm-ch input:not([data-v])')].filter((i) => i.checked).map((i) => i.value);
       bt.disabled = true; bt.textContent = 'Salvando…';
       try {
         await chamarPermissoes(op.token, 'salvar', { codigo, permissoes: lista });

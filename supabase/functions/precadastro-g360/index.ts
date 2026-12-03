@@ -50,11 +50,22 @@ async function operador(token: string): Promise<Operador | null> {
   if (!r.ok) { await r.body?.cancel(); throw new Error(`api ${r.status}`); }
   const d = (await r.json())?.dados;
   if (!Number.isSafeInteger(d?.operador?.codigo)) throw new Error("me sem operador");
-  const vendedores = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { nome?: unknown }) => normal(String(v?.nome ?? ""))).filter(Boolean);
-  const codigos = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { codigo?: unknown }) => Number(v?.codigo)).filter((n: number) => Number.isSafeInteger(n) && n > 0);
-  const carteira = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : [])
+  let carteira = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : [])
     .map((x: { codigo?: unknown; nome?: unknown }) => ({ codigo: Number(x?.codigo), nome: String(x?.nome ?? "").trim().slice(0, 80) }))
-    .filter((x: { codigo: number }) => Number.isSafeInteger(x.codigo) && x.codigo > 0);
+    .filter((x: { codigo: number }) => Number.isSafeInteger(x.codigo) && x.codigo > 0) as { codigo: number; nome: string }[];
+  // "Vendedores que vê" do painel (03/12/2026): só restringe. Carteira restrita no G360 → os dois; sem restrição → a lista.
+  const { data: perm, error: ep } = await admin.rpc("painel_vendedores_permitidos", { p_loja: loja, p_codigo: d.operador.codigo });
+  if (ep) throw ep;
+  if (Array.isArray(perm) && perm.length) {
+    const ok = new Set(perm.map(Number));
+    if (d?.carteira?.restrita === true) carteira = carteira.filter((x) => ok.has(x.codigo));
+    else {
+      const { data: nomes } = await admin.from("portal_cliente_vendedor").select("vendedor_codigo, vendedor_nome").eq("loja", loja).in("vendedor_codigo", [...ok]).limit(2000);
+      carteira = [...ok].map((cod) => ({ codigo: cod, nome: String(carteira.find((x) => x.codigo === cod)?.nome || (nomes ?? []).find((x) => Number(x.vendedor_codigo) === cod)?.vendedor_nome || `Vendedor ${cod}`).trim().slice(0, 80) }));
+    }
+  }
+  const vendedores = carteira.map((x) => normal(x.nome)).filter(Boolean);
+  const codigos = carteira.map((x) => x.codigo);
   const v = { ate: Date.now() + CONFERENCIA_MS, codigo: d.operador.codigo as number, vendedores, codigos, carteira };
   operadores.set(h, v);
   if (operadores.size > 500) for (const [k, x] of operadores) if (x.ate < Date.now()) operadores.delete(k);

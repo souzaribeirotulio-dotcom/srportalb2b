@@ -94,6 +94,15 @@ function montar() {
   $('heroEntrar').addEventListener('click', () => abrirLogin());
   $('heroAcesso').addEventListener('click', () => abrirCadastro(ctxCadastro(), { jaCliente: true }));
   window.addEventListener('g360:cadastro-enviado', pintarChamadaCadastro);
+  // Link direto para o formulário (03/12/2026): ?cadastro=ja-sou-cliente abre "Pedir acesso ao portal";
+  // ?cadastro (qualquer outro valor) abre "Quero ser cliente". Quem já entrou não vê o formulário.
+  {
+    const u = new URL(location.href); const c = u.searchParams.get('cadastro');
+    if (c !== null) {
+      u.searchParams.delete('cadastro'); history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+      setTimeout(() => { if (!sessao.ativa) abrirCadastro(ctxCadastro(), { jaCliente: /^ja[-_]?sou[-_]?cliente$|^acesso$/i.test(c) }); }, 600);
+    }
+  }
   $('cartBtn').addEventListener('click', () => exigirLogin(abrirCarrinho));
   $('dClose').addEventListener('click', fecharCarrinho);
   $('shade').addEventListener('click', fecharCarrinho);

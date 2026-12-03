@@ -511,6 +511,16 @@ class Sim:
             if corpo.get('token') not in self.op_tokens: return route.fulfill(status=401, headers=cab, content_type='application/json', body=json.dumps({'mensagem': 'Sua sessão do painel terminou. Entre novamente.'}))
             if corpo.get('acao') == 'links_vendedor': return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps(getattr(self, 'links_vend', {'meus': [], 'todos': []})))
             pp = getattr(self, 'perms_painel', ['visita', 'cli', 'neg', 'prod', 'cong', 'mrg', 'intel', 'souzinha', 'cfg', 'ocor', 'remarketing'])
+            ops = self.__dict__.setdefault('painel_ops', [{'codigo': 12, 'usuario': 'OPERADOR', 'nome': 'Operador Fictício', 'definidas': True, 'permissoes': pp, 'visto_em': '2026-12-03T12:00:00Z', 'vendedores': []},
+                                                         {'codigo': 2, 'usuario': 'VENDEDOR1', 'nome': 'Vendedor Fictício', 'definidas': True, 'permissoes': ['cli', 'neg'], 'visto_em': '2026-12-03T12:00:00Z', 'vendedores': []}])
+            if corpo.get('acao') == 'listar':
+                return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps({'chaves': ['visita', 'cli', 'neg', 'permissoes'], 'padrao': [], 'eu': 12, 'pre': [], 'operadores': ops,
+                    'vendedores': [{'codigo': 1, 'nome': 'VENDEDOR UM'}, {'codigo': 10, 'nome': 'LOJA'}, {'codigo': 13, 'nome': 'VENDEDOR DOIS'}]}))
+            if corpo.get('acao') == 'salvar_vendedores':
+                o = next((x for x in ops if x['codigo'] == corpo.get('codigo')), None)
+                if not o: return route.fulfill(status=404, headers=cab, content_type='application/json', body=json.dumps({'mensagem': 'Usuário não encontrado.'}))
+                o['vendedores'] = list(corpo.get('vendedores') or []); self.chamadas.append(('PERM_VEND', corpo.get('codigo'), o['vendedores']))
+                return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps({'ok': True}))
             return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps({'permissoes': pp, 'codigo': 12, 'nome': 'Operador Fictício'}))
         if p == '/functions/v1/push-g360':
             # Avisos no celular: só a parte do executivo (exec_*) e a chave pública.

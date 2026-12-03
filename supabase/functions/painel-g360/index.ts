@@ -40,6 +40,24 @@ async function resumo(t: string): Promise<string> {
 type Operador = { ate: number; codigo: number; nome: string; vendedores: string[]; codigos: number[] };
 const operadores = new Map<string, Operador>();
 const normal = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+/** Vendedores do operador: a carteira do G360, recortada pelos "vendedores que vê" do painel (03/12/2026).
+ *  Com a lista do painel: carteira restrita no G360 → só os que estão nos dois; sem restrição no G360 → os da lista. */
+async function recortePermitido(codigoOp: number, carteira: unknown): Promise<{ vendedores: string[]; codigos: number[] }> {
+  const c = (carteira ?? {}) as { vendedores?: unknown; restrita?: unknown };
+  const lista = (Array.isArray(c.vendedores) ? c.vendedores : []) as Array<{ codigo?: unknown; nome?: unknown }>;
+  let pares = lista.map((v) => ({ codigo: Number(v?.codigo), nome: normal(String(v?.nome ?? "")) })).filter((v) => Number.isSafeInteger(v.codigo) && v.codigo > 0);
+  const { data: perm, error } = await admin.rpc("painel_vendedores_permitidos", { p_loja: loja, p_codigo: codigoOp });
+  if (error) throw error;
+  if (Array.isArray(perm) && perm.length) {
+    const ok = new Set(perm.map(Number));
+    if (c.restrita === true) pares = pares.filter((v) => ok.has(v.codigo));
+    else {
+      const { data: nomes } = await admin.from("portal_cliente_vendedor").select("vendedor_codigo, vendedor_nome").eq("loja", loja).in("vendedor_codigo", [...ok]).limit(2000);
+      pares = [...ok].map((cod) => ({ codigo: cod, nome: normal(String(pares.find((v) => v.codigo === cod)?.nome || (nomes ?? []).find((x) => Number(x.vendedor_codigo) === cod)?.vendedor_nome || "")) }));
+    }
+  }
+  return { vendedores: pares.map((v) => v.nome).filter(Boolean), codigos: pares.map((v) => v.codigo) };
+}
 /** null = sessão encerrada; lança se a API não respondeu. */
 async function operador(token: string): Promise<Operador | null> {
   const h = await resumo(token);
@@ -52,8 +70,7 @@ async function operador(token: string): Promise<Operador | null> {
   if (!r.ok) { await r.body?.cancel(); throw new Error(`api ${r.status}`); }
   const d = (await r.json())?.dados;
   if (!Number.isSafeInteger(d?.operador?.codigo)) throw new Error("me sem operador");
-  const vendedores = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { nome?: unknown }) => normal(String(v?.nome ?? ""))).filter(Boolean);
-  const codigos = (Array.isArray(d?.carteira?.vendedores) ? d.carteira.vendedores : []).map((v: { codigo?: unknown }) => Number(v?.codigo)).filter((n: number) => Number.isSafeInteger(n) && n > 0);
+  const { vendedores, codigos } = await recortePermitido(d.operador.codigo as number, d?.carteira);
   const v = { ate: Date.now() + CONFERENCIA_MS, codigo: d.operador.codigo as number, nome: String(d.operador.nome || d.operador.usuario || "").trim().slice(0, 120), vendedores, codigos };
   operadores.set(h, v);
   if (operadores.size > 500) for (const [k, x] of operadores) if (x.ate < Date.now()) operadores.delete(k);

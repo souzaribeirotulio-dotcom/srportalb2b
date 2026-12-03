@@ -7,6 +7,8 @@
    - {"acao":"minhas"}  → { permissoes: [...], codigo, nome }   (também registra o operador)
    - {"acao":"listar"}  → { operadores: [{ codigo, usuario, nome, permissoes, definidas, visto_em }], chaves }
    - {"acao":"salvar","codigo":N,"permissoes":[...]} → grava as permissões de N
+   - {"acao":"salvar_vendedores","codigo":N,"vendedores":[códigos]} → vendedores que N vê no painel ([] = os que o G360 libera).
+     Só restringe: as funções do painel cruzam com a carteira do G360 (03/12/2026).
    - {"acao":"pre_salvar","usuario":"LOGIN","permissoes":[...]} → libera antes do primeiro acesso
    - {"acao":"pre_remover","usuario":"LOGIN"}
    - {"acao":"links_vendedor"} → { meus, todos }: link de indicação (?v=<código do vendedor no G360>). O vendedor
@@ -75,7 +77,9 @@ Deno.serve(async (req) => {
       if (error) throw error;
       const nomes = new Map<number, string>();
       for (const r of data ?? []) if (!nomes.has(Number(r.vendedor_codigo)) && r.vendedor_nome) nomes.set(Number(r.vendedor_codigo), String(r.vendedor_nome));
-      const meus = carteira.map((v) => Number(v.codigo)).filter((c) => Number.isSafeInteger(c) && c > 0)
+      const { data: permV } = await admin.rpc("painel_vendedores_permitidos", { p_loja: LOJA, p_codigo: codigo });
+      const okV = Array.isArray(permV) && permV.length ? new Set(permV.map(Number)) : null;
+      const meus = (okV && me_dados?.carteira?.restrita !== true ? [...okV] : carteira.map((v) => Number(v.codigo))).filter((c) => Number.isSafeInteger(c) && c > 0 && (!okV || okV.has(c)))
         .map((c) => ({ codigo: c, nome: rotulo(nomes.get(c) ?? String(carteira.find((v) => Number(v.codigo) === c)?.nome ?? `Vendedor ${c}`)) }));
       let todos: { codigo: number; nome: string }[] = [];
       if (minhas.includes("permissoes")) {
@@ -94,13 +98,17 @@ Deno.serve(async (req) => {
     if (!minhas.includes("permissoes")) return res(403, { mensagem: "Só quem gerencia as permissões pode ver esta tela." });
 
     if (corpo.acao === "listar") {
-      const { data, error } = await admin.from("painel_operadores").select("codigo, usuario, nome, permissoes, permissoes_definidas, visto_em").eq("loja", LOJA).order("visto_em", { ascending: false });
+      const { data, error } = await admin.from("painel_operadores").select("codigo, usuario, nome, permissoes, permissoes_definidas, visto_em, vendedores_permitidos").eq("loja", LOJA).order("visto_em", { ascending: false });
       if (error) throw error;
+      const { data: vs } = await admin.from("portal_cliente_vendedor").select("vendedor_codigo, vendedor_nome").eq("loja", LOJA).gt("vendedor_codigo", 0).limit(10000);
+      const vend = new Map<number, string>();
+      for (const r of vs ?? []) if (!vend.has(Number(r.vendedor_codigo)) && r.vendedor_nome) vend.set(Number(r.vendedor_codigo), String(r.vendedor_nome));
       const { data: pad } = await admin.rpc("painel_permissoes_padrao");
       const { data: pres } = await admin.from("painel_permissoes_pre").select("usuario, permissoes, criado_em").eq("loja", LOJA).order("criado_em", { ascending: false });
       return res(200, {
         chaves: CHAVES, padrao: pad || [], eu: codigo, pre: pres || [],
-        operadores: (data || []).map((x) => ({ codigo: x.codigo, usuario: x.usuario, nome: x.nome, definidas: x.permissoes_definidas, permissoes: x.permissoes_definidas ? x.permissoes : (pad || []), visto_em: x.visto_em })),
+        vendedores: [...vend.entries()].map(([c, n]) => ({ codigo: c, nome: n })).sort((a, b) => a.nome.localeCompare(b.nome, "pt")),
+        operadores: (data || []).map((x) => ({ codigo: x.codigo, usuario: x.usuario, nome: x.nome, definidas: x.permissoes_definidas, permissoes: x.permissoes_definidas ? x.permissoes : (pad || []), visto_em: x.visto_em, vendedores: x.vendedores_permitidos || [] })),
       });
     }
 
@@ -115,6 +123,17 @@ Deno.serve(async (req) => {
       const { error } = await admin.from("painel_operadores").update({ permissoes: lista, permissoes_definidas: true, gestor: lista.includes("avisos") }).eq("loja", LOJA).eq("codigo", alvo);
       if (error) throw error;
       return res(200, { ok: true, permissoes: lista });
+    }
+
+    if (corpo.acao === "salvar_vendedores") {
+      const alvo = Number(corpo.codigo);
+      const lista = Array.isArray(corpo.vendedores) ? [...new Set((corpo.vendedores as unknown[]).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))].slice(0, 100) : null;
+      if (!Number.isSafeInteger(alvo) || !lista) return res(400, { mensagem: "Pedido inválido." });
+      const { data: existe } = await admin.from("painel_operadores").select("codigo").eq("loja", LOJA).eq("codigo", alvo).maybeSingle();
+      if (!existe) return res(404, { mensagem: "Usuário não encontrado. Ele precisa entrar no painel uma vez." });
+      const { error } = await admin.from("painel_operadores").update({ vendedores_permitidos: lista.length ? lista : null }).eq("loja", LOJA).eq("codigo", alvo);
+      if (error) throw error;
+      return res(200, { ok: true, vendedores: lista });
     }
 
     if (corpo.acao === "pre_salvar" || corpo.acao === "pre_remover") {
