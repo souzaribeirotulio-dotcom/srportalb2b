@@ -6,6 +6,7 @@
    ===================================================================== */
 import { sessao, garantirVinculo } from './sessao.js';
 import { supabaseComprador, LOJA } from '../api/supabase.js';
+import { metaEvento } from './meta.js';
 
 const buscasGravadas = new Set();
 
@@ -50,6 +51,7 @@ export function registrarBusca(termo, resultados) {
 /** Pedido gravado no G360 (201 ou 200 da repetição). */
 export function registrarPedido(p) {
   if (!p) return;
+  if (sessao.token && Number(p.id) > 0) metaEvento('compra', { token: sessao.token, pedido_id: Number(p.id) });
   const valor = /^-?\d+(\.\d+)?$/.test(String(p.total ?? '')) ? String(p.total) : null;
   gravar({
     tipo: 'pedido', ...aparelho(), pedido_id: Number(p.id) || null, pedido_numero: p.numero ? String(p.numero) : null, valor,
@@ -63,6 +65,8 @@ export async function registrarAcesso() {
     if (!sessao.ativa || !sessao.comprador) return;
     if (!(await garantirVinculo())) return;
     await supabaseComprador().rpc('portal_registrar_acesso', { p_nome: sessao.comprador.fantasia || sessao.comprador.nome || null });
+    // Primeiro login (CompleteRegistration): a função só manda uma vez por cliente; aqui, uma vez por aba.
+    try { if (!sessionStorage.getItem('sr:meta:reg')) { sessionStorage.setItem('sr:meta:reg', '1'); metaEvento('registro', { token: sessao.token }); } } catch { /* */ }
     registrarEntrada();
   } catch { /* silencioso */ }
 }

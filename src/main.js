@@ -7,6 +7,8 @@
 import './entrada.css';
 import './app.css';
 import './portal.css';
+import { capturarOrigemAnuncio } from './estado/meta.js';
+capturarOrigemAnuncio();
 import { apresentarLoja } from './api/g360.js';
 import { mostrarMensagemErro } from './ui/mensagem.js';
 import { esc } from './ui/util.js';

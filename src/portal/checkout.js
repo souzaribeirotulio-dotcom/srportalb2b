@@ -6,6 +6,7 @@
    ===================================================================== */
 import { MSG_ANALISE, clienteEmAnalise } from '../estado/analise.js';
 import { registrarPedido } from '../estado/eventos.js';
+import { metaEvento } from '../estado/meta.js';
 import { nomeDoItem } from '../catalogo/exibicao.js';
 import { consultarOpcoes, revisarPedido } from '../api/g360.js';
 import { sessao, garantirVinculo } from '../estado/sessao.js';
@@ -70,6 +71,7 @@ export async function abrirCheckout(contexto) {
   ctx = contexto;
   if (clienteEmAnalise()) { try { (await import('./comum.js')).toast(MSG_ANALISE); } catch { /* sem toast */ } return; }
   abrirModal('mChk');
+  if (sessao.token) metaEvento('checkout', { token: sessao.token });
   const box = $('chkBox');
   const pend = pendenteDoComprador();
   if (pend && !pendente) {

@@ -5,6 +5,7 @@
    usa o "Primeiro acesso" para criar a senha. O portal não cria cliente no G360.
    CNPJ e CEP preenchem os campos por consultas públicas (BrasilAPI e ViaCEP).
    ===================================================================== */
+import { metaEvento } from '../estado/meta.js';
 import { codigoExecutivoGuardado } from '../estado/executivo.js';
 import { vendedorDoLink } from '../estado/vendedor-link.js';
 import { supabaseComprador, LOJA } from '../api/supabase.js';
@@ -400,6 +401,7 @@ export function abrirCadastro(ctx, { jaCliente = false } = {}) {
     }
     // Aviso para os gestores só depois do cadastro automático: "cliente cadastrado" ou "para aprovar".
     avisarEvento('cadastro');
+    metaEvento('lead', { documento: d.documento });
     if (auto.resultado === 'criado' && auto.senha === 'gravada' && senha) {
       // Ficha e senha criadas: entra direto, como no login comum (sem e-mail de confirmação).
       esquecerCadastroEmAnalise(); window.dispatchEvent(new Event('g360:cadastro-enviado'));
