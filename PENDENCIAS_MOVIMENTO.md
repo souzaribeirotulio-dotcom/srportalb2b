@@ -221,3 +221,15 @@ Pedidos e perguntas:
 - **Situação (03/12/2026, 09h49, horário de Brasília):** `POST operadores/clientes` de um "Quero ser cliente" respondeu 422 `DADOS_INVALIDOS` em `bairro_id` (`request_id` f86d1e0427516ab2). O corpo levava só o CEP, como o contrato permite ("se omitir cidade_id, a API resolve o endereço pelo CEP").
 - **O que o portal faz agora:** tenta de novo com a cidade do CEP e o `bairro_id` de `GET operadores/enderecos/referencias`, mas só quando já existe no G360 um bairro com o mesmo nome. Se o bairro não está cadastrado, o pedido fica para a equipe.
 - **Pedido:** que `POST operadores/clientes` cadastre o bairro quando o serviço postal informar o nome, como `POST enderecos` já faz para o comprador. Assim o cliente novo não para por causa do bairro.
+
+## Senha criada no cadastro: link recusado logo depois de liberar o acesso (03/12/2026)
+
+O portal grava a senha que o cliente digita no "Quero ser cliente" assim: libera o acesso da ficha (`PUT operadores/clientes/{cliente}/acesso`, resposta 200), espera 4 segundos e chama `POST acessos/links` seguido de `POST acessos/senha`, tudo no servidor.
+
+- Ficha 1885, às 16:35:58 UTC: `POST acessos/links` respondeu `CADASTRO_SEM_ACESSO` uns 4 segundos depois da liberação com 200.
+- Na tentativa seguinte, às 17:22:43 UTC, respondeu `MUITAS_TENTATIVAS`.
+
+Perguntas:
+1. Quanto tempo depois da liberação o `acessos/links` passa a aceitar o documento?
+2. As chamadas recusadas (`CADASTRO_SEM_ACESSO`) também contam no limite de 3 links por documento a cada 15 minutos?
+3. É possível ter uma operação do operador ou do sistema que grave a senha inicial de uma ficha sem emitir link (o token é só um passo interno do portal), ou um limite separado para o link usado na hora do cadastro?
