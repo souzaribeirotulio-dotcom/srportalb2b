@@ -97,7 +97,7 @@ async function vendedorNoG360(codigos: number[]): Promise<Map<number, number>> {
 /* Permissões do painel conferidas aqui também (não só escondendo as abas). O administrador do
    painel ("permissoes") pode tudo. Ações sem linha aqui seguem liberadas a qualquer operador. */
 const PRECISA: Record<string, string[]> = {
-  cadastros_listar: ["cli", "visita"], cadastro_decidir: ["cli", "visita"], cadastro_vincular: ["cli", "visita"], cliente_salvar: ["cli", "visita"],
+  cadastros_listar: ["cli", "visita"], cadastro_decidir: ["cli", "visita"], cadastro_excluir: ["cli", "visita"], cadastro_vincular: ["cli", "visita"], cliente_salvar: ["cli", "visita"],
   negociacoes_listar: ["neg"], negociacao_decidir: ["neg"],
   // Preço proposto pelo vendedor (sem o acesso 500110): quem mexe na Minha Lista do cliente propõe.
   negociacao_propor: ["cli", "visita", "neg"], propostas_do_cliente: ["cli", "visita", "neg"],
@@ -142,6 +142,33 @@ async function executar(acao: string, d: Record<string, unknown>, token: string,
     }).eq("id", id).eq("loja", loja).select("id");
     if (error) throw error;
     if (!data?.length) return [404, { mensagem: "Cadastro não encontrado." }];
+    return [200, { ok: true }];
+  }
+  if (acao === "cadastro_excluir") {
+    // Exclui o pedido do portal para a pessoa refazer o "Quero ser cliente" do zero (03/12/2026).
+    // Não mexe no G360. Quem já entrou no portal ou já criou a senha não pode ser excluído: senão qualquer um
+    // com o CNPJ refaria o cadastro e trocaria a senha de um cliente ativo (esse usa "Esqueci minha senha").
+    const id = texto(d.id, 40);
+    if (!/^[0-9a-f-]{36}$/.test(id)) return [400, { mensagem: "Dados inválidos." }];
+    const { data: k, error: e0 } = await admin.from("portal_cadastros").select("id, vendedor, criado_por_operador, codigo_g360").eq("id", id).eq("loja", loja).maybeSingle();
+    if (e0) throw e0;
+    if (!k || (!ehAdmin && !fichaDele(k, op, await vendDasFichas([k])))) return [404, { mensagem: "Cadastro não encontrado." }];
+    const codigo = Number(k.codigo_g360);
+    if (Number.isSafeInteger(codigo) && codigo > 0) {
+      const [{ data: ac, error: e1 }, { data: pre, error: e2 }] = await Promise.all([
+        admin.from("portal_acessos").select("comprador_codigo").eq("loja", loja).eq("comprador_codigo", codigo).limit(1),
+        admin.from("portal_pre_cadastro").select("senha_criada_em").eq("loja", loja).eq("comprador_codigo", codigo).not("senha_criada_em", "is", null).limit(1),
+      ]);
+      if (e1) throw e1; if (e2) throw e2;
+      if (ac?.length || pre?.length) {
+        return [409, { mensagem: "Este cliente já criou a senha ou já entrou no portal, então o pedido não pode ser excluído. Se ele esqueceu a senha, use Esqueci minha senha." }];
+      }
+    }
+    const { data: apagados, error } = await admin.from("portal_cadastros").delete().eq("id", id).eq("loja", loja).select("id");
+    if (error) throw error;
+    if (!apagados?.length) return [404, { mensagem: "Cadastro não encontrado." }];
+    const { error: e3 } = await admin.from("portal_cadastro_exclusoes").insert({ loja, cadastro_id: id, codigo_g360: Number.isSafeInteger(codigo) && codigo > 0 ? codigo : null, operador_codigo: op.codigo });
+    if (e3) console.warn("painel-g360: registro da exclusão falhou", e3.code ?? "");
     return [200, { ok: true }];
   }
   if (acao === "cadastro_vincular") {

@@ -1365,7 +1365,7 @@ function pintarCadastros() {
       <div class="sm sm2">${k.codigo_g360 ? esc(k.codigo_g360) : '<span style="color:var(--tx3)">—</span>'}</div>
       <div class="sm">${esc(k.cidade || '')}${k.uf ? `/${esc(k.uf)}` : ''}${k.codigo_g360 ? `<span class="som"> · cód. ${esc(k.codigo_g360)}</span>` : ''}</div>
       <div class="stw"><span class="stt ${k.status === 'recusado' ? 'reprovado' : esc(k.status)}">${SIT[k.status] || esc(k.status)}</span></div>
-      <div class="ab2">${k.status === 'pendente' ? '<button class="ap" data-d="aprovado">Aprovar</button><button class="rp" data-d="recusado">Reprovar</button>' : ''}${k.status === 'aprovado' && !k.codigo_g360 ? '<button class="ap" data-novo>➕ Cadastrar no G360</button>' : ''}<button data-lista ${k.codigo_g360 ? '' : 'disabled title="Cadastre no G360 primeiro (➕ Cadastrar no G360)"'}>🔁 Produtos recorrentes</button>${k.codigo_g360 ? '<button data-g360>📋 Ficha G360</button>' : ''}${podeVincular() ? '<button data-exec>🤝 Executivo</button>' : ''}<button data-ed>Editar</button></div></div>`).join('')
+      <div class="ab2">${k.status === 'pendente' ? '<button class="ap" data-d="aprovado">Aprovar</button><button class="rp" data-d="recusado">Reprovar</button>' : ''}${k.status === 'aprovado' && !k.codigo_g360 ? '<button class="ap" data-novo>➕ Cadastrar no G360</button>' : ''}<button data-lista ${k.codigo_g360 ? '' : 'disabled title="Cadastre no G360 primeiro (➕ Cadastrar no G360)"'}>🔁 Produtos recorrentes</button>${k.codigo_g360 ? '<button data-g360>📋 Ficha G360</button>' : ''}${podeVincular() ? '<button data-exec>🤝 Executivo</button>' : ''}<button data-ed>Editar</button>${k.criado_por === 'equipe' ? '' : '<button class="rp" data-excluir title="Apaga o pedido do portal para a pessoa refazer o Quero ser cliente do zero. A ficha do G360 não é apagada.">🗑 Excluir pedido</button>'}</div></div>`).join('')
       : vazio(cadastros.length ? 'Nenhum cliente encontrado com essa busca.' : 'Nenhum cliente ainda. Clique em "+ Novo cliente" ou aguarde os pedidos de "Quero ser cliente".'))
     + '<div class="hint" style="padding:10px 18px">A ficha é do portal: preço, condições de pagamento, crédito e endereços de entrega continuam vindo do G360. Para o cliente entrar, ele precisa estar no G360 com "Acesso à API dos sistemas externos" marcado.</div>';
   alvo.querySelectorAll('.crow2[data-id] button').forEach((b) => b.addEventListener('click', async () => {
@@ -1375,6 +1375,21 @@ function pintarCadastros() {
     if (b.hasAttribute('data-g360')) { abrirFichaG360(k.codigo_g360, opcoesFichaG360()); return; }
     if (b.hasAttribute('data-novo')) { novoClienteG360(k); return; }
     if (b.hasAttribute('data-lista')) { montarLista({ codigo: k.codigo_g360, nome: k.fantasia || k.razao_social }); return; }
+    if (b.hasAttribute('data-excluir')) {
+      // Confirmação no próprio botão (sem caixa do navegador): primeiro toque arma, segundo exclui.
+      if (!b.dataset.armado) {
+        b.dataset.armado = '1'; b.textContent = 'Toque de novo para excluir';
+        toast('O pedido some do portal e a pessoa pode preencher o Quero ser cliente do zero. A ficha no G360 não é apagada.');
+        setTimeout(() => { if (b.isConnected) { delete b.dataset.armado; b.textContent = '🗑 Excluir pedido'; } }, 5000);
+        return;
+      }
+      b.disabled = true;
+      try { await painel('cadastro_excluir', { id: k.id }); }
+      catch (e) { b.disabled = false; delete b.dataset.armado; b.textContent = '🗑 Excluir pedido'; toast(e.message); return; }
+      toast('Pedido excluído. A pessoa já pode fazer o cadastro de novo.');
+      desenharCadastros();
+      return;
+    }
     b.disabled = true;
     try { await painel('cadastro_decidir', { id: k.id, status: b.dataset.d, observacao: k.observacao_equipe || '' }); }
     catch (e) { b.disabled = false; toast(e.message); return; }

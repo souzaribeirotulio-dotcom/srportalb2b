@@ -918,6 +918,12 @@ class Sim:
                 if not k: return res(409, {'mensagem': 'Este pedido não está mais em análise. Atualize a lista.'})
                 k.update({'em_analise': False, 'status': 'aprovado'}); self.chamadas.append(('LIBERAR_PRECOS', k['id']))
                 return res(200, {'dados': k, 'email_enviado': True})
+            if ac == 'cadastro_excluir':
+                k = next((c for c in self.cadastros if c.get('id') == d.get('id')), None)
+                if not k: return res(404, {'mensagem': 'Cadastro não encontrado.'})
+                if k.get('codigo_g360') and k['codigo_g360'] in getattr(self, 'acessos_portal', set()):
+                    return res(409, {'mensagem': 'Este cliente já criou a senha ou já entrou no portal, então o pedido não pode ser excluído. Se ele esqueceu a senha, use Esqueci minha senha.'})
+                self.cadastros.remove(k); self.chamadas.append(('CADASTRO_EXCLUIR', d.get('id'))); return res(200, {'ok': True})
             if ac == 'cadastro_decidir':
                 for c in self.cadastros:
                     if c.get('id') == d.get('id'): c['status'] = d['status']; c['observacao_equipe'] = d.get('observacao') or None; return res(200, {'ok': True})
