@@ -73,7 +73,7 @@ export function clienteValido(r) {
  */
 export function desenharPreCadastro(o) {
   const alvo = o.alvo;
-  const st = { lista: null, sem: [], aba: 'meus', q: '', filtro: '', curva: '', pagina: 1, cfg: null, rodando: false, pausar: false, vendRef: null };
+  const st = { lista: null, sem: [], aba: 'meus', q: '', filtro: '', curva: '', tipo: '', pagina: 1, cfg: null, rodando: false, pausar: false, vendRef: null };
 
   async function carregar() {
     alvo.innerHTML = '<div class="empty2">Carregando a carteira…</div>';
@@ -93,6 +93,7 @@ export function desenharPreCadastro(o) {
     for (const c of st.lista || []) { const d = String(c.documento || ''); if (!d) continue; if (!por.has(d)) por.set(d, []); por.get(d).push(c); }
     return [...por.entries()].filter(([, v]) => v.length > 1).sort((a, b) => String(a[1][0].nome).localeCompare(String(b[1][0].nome)));
   }
+  const tipoDoc = (c) => c.tipo || (String(c.documento || '').length === 11 ? 'CPF' : 'CNPJ');
   const docFmt = (d) => (d.length === 11 ? `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}` : d.length === 14 ? `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}` : d);
 
   function painelRepetidos() {
@@ -164,7 +165,8 @@ export function desenharPreCadastro(o) {
       ${rec && st.aba === 'sem' ? `<div class="afil" style="padding:0 16px"><div class="search"><input id="preQ" type="search" placeholder="Buscar cliente sem vendedor (nome, código, CNPJ/CPF ou cidade)…" value="${esc(st.q)}" aria-label="Buscar cliente sem vendedor"></div></div><div id="preLinhas"></div>`
       : l.length ? `<div class="afil" style="padding:0 16px"><div class="search"><input id="preQ" type="search" placeholder="Buscar por nome, código, CNPJ/CPF, cidade ou vendedor…" value="${esc(st.q)}" aria-label="Buscar cliente da carteira"></div>
         <select id="preF" aria-label="Situação"><option value="">Todos</option><option value="nao" ${st.filtro === 'nao' ? 'selected' : ''}>Ainda não entraram</option><option value="entrou" ${st.filtro === 'entrou' ? 'selected' : ''}>Entraram</option><option value="comprou" ${st.filtro === 'comprou' ? 'selected' : ''}>Compraram pelo portal</option><option value="pend" ${st.filtro === 'pend' ? 'selected' : ''}>Com preço pendente</option>${adm ? `<option value="semv" ${st.filtro === 'semv' ? 'selected' : ''}>Sem vendedor</option>` : ''}</select>
-        <select id="preCv" aria-label="Curva do cliente"><option value="">Todas as curvas</option>${['A', 'B', 'C'].map((k) => `<option value="${k}" ${st.curva === k ? 'selected' : ''}>Curva ${k} (${l.filter((c) => c.curva === k).length})</option>`).join('')}</select></div>
+        <select id="preCv" aria-label="Curva do cliente"><option value="">Todas as curvas</option>${['A', 'B', 'C'].map((k) => `<option value="${k}" ${st.curva === k ? 'selected' : ''}>Curva ${k} (${l.filter((c) => c.curva === k).length})</option>`).join('')}</select>
+        <select id="preTp" aria-label="CPF ou CNPJ"><option value="">CPF e CNPJ</option>${['CPF', 'CNPJ'].map((k) => `<option value="${k}" ${st.tipo === k ? 'selected' : ''}>Só ${k} (${l.filter((c) => tipoDoc(c) === k).length})</option>`).join('')}</select></div>
         <div id="preLinhas"></div>` : (adm ? '<div class="empty2" style="margin:0 16px 16px">Nenhum cliente na carteira ainda. Clique em "📥 Importar lote" e escolha os dois arquivos do lote.</div>' : '<div class="empty2" style="margin:0 16px 16px">Nenhum cliente da sua carteira está nesta lista.</div>')}`;
     $('preImp')?.addEventListener('click', abrirImportar);
     $('preDup')?.addEventListener('click', painelRepetidos);
@@ -182,6 +184,7 @@ export function desenharPreCadastro(o) {
     $('preQ').addEventListener('input', () => { st.q = $('preQ').value; st.pagina = 1; linhas(); });
     $('preF').onchange = () => { st.filtro = $('preF').value; st.pagina = 1; linhas(); };
     $('preCv').onchange = () => { st.curva = $('preCv').value; st.pagina = 1; linhas(); };
+    $('preTp').onchange = () => { st.tipo = $('preTp').value; st.pagina = 1; linhas(); };
     linhas();
   }
 
@@ -189,6 +192,7 @@ export function desenharPreCadastro(o) {
     const q = semAcento(st.q.trim()); const qd = q.replace(/[^a-z0-9]/g, '');
     const l = (st.lista || []).filter((c) => {
       if (st.curva && c.curva !== st.curva) return false;
+      if (st.tipo && tipoDoc(c) !== st.tipo) return false;
       if (st.filtro === 'semv') { if (c.vendedor_codigo) return false; } else if (st.filtro === 'pend' ? !Number(c.cong_pendentes) : st.filtro && situacao(c) !== st.filtro) return false;
       if (!q) return true;
       return semAcento(`${c.nome} ${c.cidade || ''} ${c.vendedor_nome || ''} ${c.comprador_codigo}`).includes(q) || (qd.length >= 4 && String(c.documento || '').toLowerCase().includes(qd));
