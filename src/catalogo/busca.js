@@ -277,7 +277,7 @@ function buscarUma(consulta, { categoria = '', max = 150 } = {}) {
   if (!qs.length) return [];
   const cod = normalizar(consulta).replace(/\s/g, '');
   const colado = qs.join('');
-  const res = []; const parciais = [];
+  const res = []; const parciais = []; const tipos = [];
   for (const it of indice) {
     if (categoria && it.categoria !== categoria) continue;
     if (cod && it.cod === cod) { res.push({ ...it, pontos: 1000 }); continue; }
@@ -289,8 +289,20 @@ function buscarUma(consulta, { categoria = '', max = 150 } = {}) {
       bateu = qs.length; soma = Math.max(soma, qs.length * 6 + (it.junto.startsWith(colado) ? 3 : 0));
     }
     if (tams.length && tams.some((t) => it.tam.has(t))) soma += 12;
-    if (bateu === qs.length) res.push({ ...it, pontos: soma + 10 });
-    else if (qs.length >= 3 && bateu >= Math.ceil(qs.length * 0.66)) parciais.push({ ...it, pontos: soma });
+    // A primeira palavra costuma ser o tipo do produto ("cabo vassoura" = um cabo). Quem começa com ela vem antes
+    // de quem só a tem no meio ("Vassoura ... com Cabo"). Pedido da Souza Ribeiro em 03/12/2026.
+    const doTipo = qs.length >= 2 && qs[0].length >= 3 && pontoPalavra(qs[0], it.palavras.slice(0, 1)) >= 4;
+    if (bateu === qs.length) res.push({ ...it, pontos: soma + 10 + (doTipo ? 20 : 0), doTipo });
+    else {
+      if (doTipo) tipos.push({ ...it, pontos: 26 + soma, doTipo });
+      if (qs.length >= 3 && bateu >= Math.ceil(qs.length * 0.66)) parciais.push({ ...it, pontos: soma });
+    }
+  }
+  // Nenhum produto do tipo tem todas as palavras (os cabos não têm "vassoura" no nome):
+  // entram os do tipo do mesmo departamento dos achados, logo depois deles e antes de quem só cita o tipo.
+  if (res.length && !res.some((r) => r.doTipo)) {
+    const deps = new Set(res.map((r) => r.categoria).filter(Boolean));
+    for (const t of tipos) if (deps.has(t.categoria)) res.push(t);
   }
   const lista = res.length ? res : parciais;
   return lista.sort((a, b) => b.pontos - a.pontos || a.nome.localeCompare(b.nome, 'pt')).slice(0, max);
