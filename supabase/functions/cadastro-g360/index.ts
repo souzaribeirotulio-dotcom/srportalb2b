@@ -293,10 +293,30 @@ async function pedirLink(doc: string, origem: string) {
 
 const semAcentoMaiusc = (v: unknown) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toUpperCase();
 
+// Abreviações comuns de bairro (decisão da Souza Ribeiro em 03/12/2026: achar o bairro parecido).
+const ABREV: Record<string, string> = { JD: "JARDIM", JDM: "JARDIM", JARD: "JARDIM", VL: "VILA", V: "VILA", PQ: "PARQUE", PQUE: "PARQUE", PRQ: "PARQUE",
+  RES: "RESIDENCIAL", RESID: "RESIDENCIAL", CJ: "CONJUNTO", CONJ: "CONJUNTO", ST: "SETOR", SET: "SETOR", NUC: "NUCLEO", LOT: "LOTEAMENTO",
+  LTO: "LOTEAMENTO", CH: "CHACARA", CHAC: "CHACARA", STA: "SANTA", STO: "SANTO", N: "NOSSA", SRA: "SENHORA", SR: "SENHOR", DR: "DOUTOR",
+  PRES: "PRESIDENTE", GAL: "GENERAL", CEL: "CORONEL", PROF: "PROFESSOR", DIST: "DISTRITO", IND: "INDUSTRIAL", HAB: "HABITACIONAL" };
+const PALAVRAS_GENERICAS = new Set(["JARDIM", "VILA", "PARQUE", "RESIDENCIAL", "CONJUNTO", "SETOR", "BAIRRO", "NUCLEO", "LOTEAMENTO", "CHACARA", "DE", "DA", "DO", "DAS", "DOS", "E"]);
+const nomeBairro = (v: unknown) => semAcentoMaiusc(v).replace(/[.,;:'"()-]/g, " ").split(/\s+/).filter(Boolean).map((t) => ABREV[t] ?? t).join(" ");
+function parecido(a: string, b: string): number {
+  if (a === b) return 1;
+  const m = a.length, n = b.length; if (!m || !n) return 0;
+  let ant = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const at = [i];
+    for (let j = 1; j <= n; j++) at[j] = Math.min(ant[j] + 1, at[j - 1] + 1, ant[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    ant = at;
+  }
+  return 1 - ant[n] / Math.max(m, n);
+}
+
 /** Endereço com IDs (cidade e bairro) para quando o CEP sozinho não basta (CEP geral ou bairro escrito diferente).
- *  Cidade: a do CEP. Bairro: o do CEP, se tiver ID; senão, o bairro digitado, se existir no G360 com o mesmo nome.
- *  null = não deu para achar com segurança (fica para a equipe). */
-async function enderecoManual(token: string, cep: string, k: Record<string, unknown>, end: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+ *  Cidade: a do CEP. Bairro, nesta ordem: o do CEP (se tiver ID); o do G360 com o nome igual ou mais parecido
+ *  (abreviações JD, VL, PQ...); e, se nada servir, o Centro como bairro provisório, com aviso para a equipe corrigir.
+ *  null = não deu para achar nem a cidade (fica para a equipe). */
+async function enderecoManual(token: string, cep: string, k: Record<string, unknown>, end: Record<string, unknown>): Promise<{ campos: Record<string, unknown>; obs: string } | null> {
   const r = await api(`operadores/enderecos/cep/${cep}`, { token });
   const d = (r.status === 200 ? r.corpo?.dados : null) as Record<string, unknown> | null;
   const cidade = (d?.cidade ?? {}) as { id?: number | null; nome?: string };
@@ -307,17 +327,33 @@ async function enderecoManual(token: string, cep: string, k: Record<string, unkn
     const l = Array.isArray(rc.corpo?.dados) ? rc.corpo!.dados as Array<{ id: number | null; nome: string }> : [];
     cidade_id = l.find((x) => x.id && semAcentoMaiusc(x.nome) === semAcentoMaiusc(k.cidade))?.id ?? null;
   }
-  const bairroCep = (d?.bairro ?? {}) as { id?: number | null; nome?: string };
-  let bairro_id = Number.isSafeInteger(bairroCep.id) ? bairroCep.id as number : null;
-  for (const nome of [k.bairro, bairroCep.nome, end.bairro && (end.bairro as Record<string, unknown>).nome]) {
-    if (bairro_id || !nome || String(nome).trim().length < 2) continue;
-    const rb = await api(`operadores/enderecos/referencias?tipo=bairro&q=${encodeURIComponent(String(nome).slice(0, 70))}`, { token });
-    const l = Array.isArray(rb.corpo?.dados) ? rb.corpo!.dados as Array<{ id: number | null; nome: string }> : [];
-    bairro_id = l.filter((x) => x.id && semAcentoMaiusc(x.nome) === semAcentoMaiusc(nome)).map((x) => x.id as number).sort((a, b) => a - b)[0] ?? null;
-  }
   const logradouro = curto(k.logradouro || d?.logradouro || end.logradouro, 90);
-  if (!cidade_id || !bairro_id || !/^[A-Z]{2}$/.test(uf) || !logradouro) return null;
-  return { cidade_id, bairro_id, uf, logradouro };
+  if (!cidade_id || !/^[A-Z]{2}$/.test(uf) || !logradouro) return null;
+  const bairroCep = (d?.bairro ?? {}) as { id?: number | null; nome?: string };
+  if (Number.isSafeInteger(bairroCep.id)) return { campos: { cidade_id, bairro_id: bairroCep.id, uf, logradouro }, obs: "" };
+  const procurar = async (q: string) => {
+    if (q.trim().length < 2) return [] as Array<{ id: number; nome: string }>;
+    const rb = await api(`operadores/enderecos/referencias?tipo=bairro&q=${encodeURIComponent(q.slice(0, 70))}`, { token });
+    return (Array.isArray(rb.corpo?.dados) ? rb.corpo!.dados as Array<{ id: number | null; nome: string }> : []).filter((x) => Number.isSafeInteger(x.id)) as Array<{ id: number; nome: string }>;
+  };
+  const digitados = [k.bairro, bairroCep.nome, end.bairro && (end.bairro as Record<string, unknown>).nome].map((v) => String(v ?? "").trim()).filter((v) => v.length >= 2);
+  let melhor: { id: number; nome: string; nota: number; alvo: string } | null = null;
+  for (const bruto of [...new Set(digitados)]) {
+    const alvo = nomeBairro(bruto);
+    const principal = alvo.split(" ").find((t) => !PALAVRAS_GENERICAS.has(t) && t.length >= 3) ?? "";
+    const vistos = new Map<number, string>();
+    for (const q of [...new Set([alvo, semAcentoMaiusc(bruto), principal])]) for (const x of await procurar(q)) vistos.set(x.id, x.nome);
+    for (const [id, nome] of vistos) {
+      const nota = parecido(alvo, nomeBairro(nome));
+      if (!melhor || nota > melhor.nota || (nota === melhor.nota && id < melhor.id)) melhor = { id, nome, nota, alvo: bruto };
+    }
+  }
+  if (melhor && melhor.nota >= 0.8) {
+    return { campos: { cidade_id, bairro_id: melhor.id, uf, logradouro }, obs: melhor.nota < 1 ? ` Bairro "${curto(melhor.alvo, 40)}" gravado como "${curto(melhor.nome, 40)}" (o mais parecido no G360): confira.` : "" };
+  }
+  const centro = (await procurar("CENTRO")).filter((x) => semAcentoMaiusc(x.nome) === "CENTRO").sort((a, b) => a.id - b.id)[0];
+  if (!centro) return null;
+  return { campos: { cidade_id, bairro_id: centro.id, uf, logradouro }, obs: ` Bairro provisório: Centro (o bairro "${curto(digitados[0] ?? "", 40)}" não existe no G360). Corrija na ficha do G360 antes de faturar.` };
 }
 
 async function processar(id: string, k: Record<string, unknown>, doc: string, origem: string, registrar: (r: string) => PromiseLike<unknown>, senha: string | null = null): Promise<Record<string, unknown>> {
@@ -443,11 +479,14 @@ async function processar(id: string, k: Record<string, unknown>, doc: string, or
     };
     let { f, fc } = await postarFicha(corpoFicha, chave);
     // Bairro que o G360 não acha pelo CEP (CEP geral ou bairro escrito diferente), decisão de 03/12/2026:
-    // tenta de novo com a cidade do CEP e o bairro digitado no cadastro, se ele já existir no G360.
+    // tenta de novo com a cidade do CEP e o bairro do G360 igual ou mais parecido; sem nenhum, o Centro provisório.
     const camposErro = (fc?.erro as Record<string, unknown> | undefined)?.campos;
     if (f.status === 422 && camposErro && typeof camposErro === "object" && ("bairro_id" in camposErro || "cidade_id" in camposErro)) {
       const manual = await enderecoManual(token, cep, k, end);
-      if (manual) ({ f, fc } = await postarFicha({ ...corpoFicha, endereco: { ...(corpoFicha.endereco as Record<string, unknown>), ...manual } }, `${chave}-b`));
+      if (manual) {
+        ({ f, fc } = await postarFicha({ ...corpoFicha, endereco: { ...(corpoFicha.endereco as Record<string, unknown>), ...manual.campos } }, `${chave}-b`));
+        catObs += manual.obs;
+      }
     }
     const ficha = (fc?.dados ?? null) as Record<string, unknown> | null;
     if ((f.status !== 201 && f.status !== 200) || !ficha || !Number.isSafeInteger(ficha.id)) {
