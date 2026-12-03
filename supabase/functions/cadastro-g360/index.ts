@@ -317,6 +317,27 @@ async function liberarESenha(id: string, k: Record<string, unknown>, doc: string
         await registrar(pre + "contato"); return analise;
       }
     }
+    // Ficha sem e-mail (decisão da Souza Ribeiro em 03/12/2026): o G360 não gera o acesso sem e-mail
+    // (CADASTRO_SEM_EMAIL). Grava na ficha o e-mail digitado no cadastro, só quando o campo está vazio.
+    let emailGravado = false;
+    if (!String(ficha.email ?? "").trim()) {
+      const email = String(k.email ?? "").trim().toLowerCase();
+      if (/^[^\s@,;]{1,64}@[^\s@,;]+\.[^\s@,;]{2,}$/.test(email) && email.length <= 200) {
+        if (ficha.pode_alterar !== true) {
+          await marcar(id, { codigo_g360: codigo, auto_status: "revisar", auto_obs: `${rotulo}: a ficha ${codigo} está sem e-mail no G360 e o usuário do portal não pode alterá-la. Preencha o e-mail na ficha e peça para o cliente preencher o cadastro de novo.` });
+          await registrar(pre + "sem_email_bloqueada"); return analise;
+        }
+        const e = await api(`operadores/clientes/${codigo}`, { method: "PUT", token, body: JSON.stringify({ versao: ficha.versao, email }) });
+        if (e.status !== 200) {
+          await marcar(id, { codigo_g360: codigo, auto_status: "revisar", auto_obs: `${rotulo}: a ficha ${codigo} está sem e-mail no G360 e o G360 recusou gravar o e-mail digitado (${e.erro?.codigo ?? e.status}). Complete a ficha e peça para o cliente preencher o cadastro de novo.` });
+          await registrar(pre + "sem_email_" + String(e.erro?.codigo ?? e.status)); return analise;
+        }
+        emailGravado = true;
+        const f2 = await api(`operadores/clientes/${codigo}`, { token });
+        const nova = (f2.corpo?.dados ?? null) as Record<string, unknown> | null;
+        if (f2.status === 200 && nova) Object.assign(ficha, nova);
+      }
+    }
     if (ficha.acesso_liberado !== true) {
       const a = await api(`operadores/clientes/${codigo}/acesso`, { method: "PUT", token, body: JSON.stringify({ liberado: true, revisao: Number(ficha.revisao ?? 0) }) });
       if (a.status !== 200) {
@@ -334,7 +355,8 @@ async function liberarESenha(id: string, k: Record<string, unknown>, doc: string
       await marcar(id, { codigo_g360: codigo, auto_status: "revisar", auto_obs: `${rotulo}: acesso liberado, mas ${SEM_SENHA} (${r}). ${DICA_SEM_SENHA}` });
       await registrar(`${pre}senha_${r}`.slice(0, 60)); return { resultado: "analise", senha: "pendente" };
     }
-    await senhaGravada(id, codigo, lote ? "Portal (pré-cadastro)" : "Portal (cliente antigo)", lote ? `Cliente ${codigo} do pré-cadastro: acesso liberado e senha criada no formulário.` : `Cliente antigo ${codigo} (já tinha ficha no G360): acesso liberado e senha criada no formulário. Confira a tabela de preço dele.`);
+    const notaEmail = emailGravado ? " A ficha estava sem e-mail: o e-mail digitado no cadastro foi gravado nela." : "";
+    await senhaGravada(id, codigo, lote ? "Portal (pré-cadastro)" : "Portal (cliente antigo)", lote ? `Cliente ${codigo} do pré-cadastro: acesso liberado e senha criada no formulário.${notaEmail}` : `Cliente antigo ${codigo} (já tinha ficha no G360): acesso liberado e senha criada no formulário. Confira a tabela de preço dele.${notaEmail}`);
     await registrar(pre + "criado_senha");
     return { resultado: "criado", senha: "gravada" };
   }
