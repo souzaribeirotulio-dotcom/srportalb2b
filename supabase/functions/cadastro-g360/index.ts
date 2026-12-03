@@ -31,7 +31,8 @@
      continua com a equipe (a API não tem consulta prévia de CPF).
      CNPJ ou CPF inválido (CNPJ_INVALIDO, ou o G360 recusa o campo documento): apaga o pedido recém-criado
      e responde documento_invalido, para a tela pedir a correção (decisão de 02/12/2026).
-     CNPJ já cadastrado sem cliente_id, situação irregular na Receita ou qualquer recusa da API:
+     Situação irregular na Receita não trava (03/12/2026): a ficha é criada e o painel mostra o aviso.
+     CNPJ já cadastrado sem cliente_id ou qualquer recusa da API:
      não cria nada e deixa o pedido para a equipe (auto_status ja_existe/revisar/erro).
    Cada ação abre a sessão do usuário técnico e encerra na hora (DELETE operadores/sessao).
    Nada de usuário, senha ou token vai para log ou para a resposta.
@@ -415,9 +416,8 @@ async function processar(id: string, k: Record<string, unknown>, doc: string, or
       // Já é cliente: espera a equipe (nenhum link sai sozinho).
       await registrar("ja_existe"); return analise;
     }
-    if (sug.situacao_irregular === true) {
-      await marcar(id, { auto_status: "revisar", auto_obs: `Situação na Receita: ${curto(sug.situacao_receita, 60) || "irregular"}. Ficou para a equipe.` }); await registrar("irregular"); return analise;
-    }
+    // Situação irregular na Receita passa (decisão da Souza Ribeiro em 03/12/2026): cria a ficha e só avisa a equipe.
+    const avisoReceita = sug.situacao_irregular === true ? ` Atenção: situação na Receita ${curto(sug.situacao_receita, 60) || "irregular"}.` : "";
     // 2. Categoria e situação pelo nome
     const ref = async (tipo: string, nome: string) => {
       const r = await api(`operadores/referencias?tipo=${tipo}`, { token });
@@ -427,10 +427,10 @@ async function processar(id: string, k: Record<string, unknown>, doc: string, or
     };
     // Sem a categoria PORTAL no G360, usa a reserva (EMPRESA) para o cliente novo não parar; fica anotado no painel.
     let categoria_id = await ref("categoria", CATEGORIA);
-    let catObs = "";
+    let catObs = avisoReceita;
     if (!categoria_id && CATEGORIA_RESERVA && CATEGORIA_RESERVA !== CATEGORIA) {
       categoria_id = await ref("categoria", CATEGORIA_RESERVA);
-      if (categoria_id) catObs = ` Categoria ${CATEGORIA} não existe no G360: usei ${CATEGORIA_RESERVA}.`;
+      if (categoria_id) catObs += ` Categoria ${CATEGORIA} não existe no G360: usei ${CATEGORIA_RESERVA}.`;
     }
     const situacao_id = await ref("situacao", SITUACAO);
     if (!categoria_id || !situacao_id) {
