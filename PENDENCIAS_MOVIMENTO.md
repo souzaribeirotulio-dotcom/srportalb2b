@@ -233,3 +233,8 @@ Perguntas:
 1. Quanto tempo depois da liberação o `acessos/links` passa a aceitar o documento?
 2. As chamadas recusadas (`CADASTRO_SEM_ACESSO`) também contam no limite de 3 links por documento a cada 15 minutos?
 3. É possível ter uma operação do operador ou do sistema que grave a senha inicial de uma ficha sem emitir link (o token é só um passo interno do portal), ou um limite separado para o link usado na hora do cadastro?
+
+### Continuação (03/12/2026, 18:04 UTC)
+
+- Ficha 1885: depois da recusa `MUITAS_TENTATIVAS` às 17:22:43 UTC, nenhuma chamada a `POST acessos/links` foi feita para esse documento. Às 18:04:28 UTC, 41 minutos depois, a chamada voltou a responder `MUITAS_TENTATIVAS`. O guia diz "3 emissões por documento em 15 minutos". Por quanto tempo o documento fica bloqueado depois de estourar o limite? Há como liberar pelo G360?
+- O guia também diz "10 tentativas de gravar senha por IP em 15 minutos". Todo cadastro com senha do portal grava a senha pelo servidor (função do Supabase), então todos os clientes dividem o mesmo IP. Em campanha, mais de 10 cadastros em 15 minutos travam. Dá para aumentar esse limite para a loja, ou contar por chave de sistema em vez de IP?
