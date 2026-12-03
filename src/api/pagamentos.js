@@ -29,9 +29,15 @@ let cfg = null; // { token, pr }
 export function pagamentoDisponivel(token) {
   if (!URL_PAG || !token) return Promise.resolve({ disponivel: false });
   if (cfg && cfg.token === token) return cfg.pr;
-  const pr = chamar({ acao: 'config', token }, 10000).catch(() => ({ disponivel: false }));
-  cfg = { token, pr };
-  return pr;
+  // Falha passageira (G360 lento, 503): tenta de novo uma vez e não guarda a falha,
+  // senão o "Pagar agora" some até o comprador sair e entrar de novo (caso de 03/12/2026).
+  const pedir = () => chamar({ acao: 'config', token }, 10000);
+  const atual = { token, pr: null };
+  atual.pr = pedir()
+    .catch(() => new Promise((ok) => setTimeout(ok, 2000)).then(pedir))
+    .catch(() => { if (cfg === atual) cfg = null; return { disponivel: false }; });
+  cfg = atual;
+  return atual.pr;
 }
 export function esquecerPagamentoDisponivel() { cfg = null; }
 
