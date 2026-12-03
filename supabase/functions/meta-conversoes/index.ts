@@ -43,7 +43,11 @@ async function comprador(token: string): Promise<number | null> {
   const h = await sha(token); const c = mes.get(h);
   if (c && c.ate > Date.now()) return c.codigo;
   const r = await fetch(base + "me", { headers: { Authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(10_000) });
-  if (!r.ok) { await r.body?.cancel(); return null; }
+  if (!r.ok) {
+    const j = await r.json().catch(() => null) as { erro?: { codigo?: string } } | null;
+    console.warn("meta-conversoes: GET me recusou", r.status, j?.erro?.codigo ?? "");
+    return null;
+  }
   const codigo = (await r.json())?.dados?.comprador?.codigo;
   if (!Number.isSafeInteger(codigo)) return null;
   mes.set(h, { ate: Date.now() + 60_000, codigo });
@@ -155,7 +159,10 @@ Deno.serve(async (req) => {
   try {
     const t = await req.text();
     if (t.length > 4000) return new Response(null, { status: 204, headers: h });
-    const s = await processar(JSON.parse(t), req, origem);
+    const corpo = JSON.parse(t);
+    const s = await processar(corpo, req, origem);
+    // Só o nome do evento e o resultado (sem token, documento ou valor).
+    console.log("meta-conversoes:", String(corpo?.evento ?? "").slice(0, 20), s, typeof corpo?.token === "string" ? `token ${corpo.token.length} car.` : "sem token");
     // O status real fica só no cabeçalho, para os testes; o navegador ignora.
     h.set("X-Meta", String(s));
   } catch (e) {

@@ -215,3 +215,9 @@ Pedidos e perguntas:
 - **Decisão da Souza Ribeiro (03/12/2026):** cliente antigo achado pelo CNPJ tem de entrar direto, sem passar pela equipe.
 - **Pergunta 1:** o que faz o mesmo CNPJ ser "único" em `operadores/cadastro/cnpj` (devolve `cliente_id`) e "não único ou inativo" em `acessos/links`? A ficha 5625 está inativa, ou há outro cadastro com esse CNPJ fora do recorte do usuário técnico?
 - **Pedido:** uma forma de emitir o link (ou gravar a senha) pela ficha que o operador já identificou, por exemplo `POST operadores/clientes/{cliente}/acesso/link`. Outra opção é a ficha do operador trazer a situação do cadastro (ativo ou inativo) e o `PUT` aceitar reativar com a permissão certa, para o portal resolver sem a equipe.
+
+## Bairro na criação da ficha pelo operador (03/12/2026)
+
+- **Situação (03/12/2026, 09h49, horário de Brasília):** `POST operadores/clientes` de um "Quero ser cliente" respondeu 422 `DADOS_INVALIDOS` em `bairro_id` (`request_id` f86d1e0427516ab2). O corpo levava só o CEP, como o contrato permite ("se omitir cidade_id, a API resolve o endereço pelo CEP").
+- **O que o portal faz agora:** tenta de novo com a cidade do CEP e o `bairro_id` de `GET operadores/enderecos/referencias`, mas só quando já existe no G360 um bairro com o mesmo nome. Se o bairro não está cadastrado, o pedido fica para a equipe.
+- **Pedido:** que `POST operadores/clientes` cadastre o bairro quando o serviço postal informar o nome, como `POST enderecos` já faz para o comprador. Assim o cliente novo não para por causa do bairro.

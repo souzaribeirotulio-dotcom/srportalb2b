@@ -291,6 +291,35 @@ async function pedirLink(doc: string, origem: string) {
   return p;
 }
 
+const semAcentoMaiusc = (v: unknown) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toUpperCase();
+
+/** Endereço com IDs (cidade e bairro) para quando o CEP sozinho não basta (CEP geral ou bairro escrito diferente).
+ *  Cidade: a do CEP. Bairro: o do CEP, se tiver ID; senão, o bairro digitado, se existir no G360 com o mesmo nome.
+ *  null = não deu para achar com segurança (fica para a equipe). */
+async function enderecoManual(token: string, cep: string, k: Record<string, unknown>, end: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+  const r = await api(`operadores/enderecos/cep/${cep}`, { token });
+  const d = (r.status === 200 ? r.corpo?.dados : null) as Record<string, unknown> | null;
+  const cidade = (d?.cidade ?? {}) as { id?: number | null; nome?: string };
+  const uf = String(d?.uf || k.uf || "").toUpperCase();
+  let cidade_id = Number.isSafeInteger(cidade.id) ? cidade.id as number : null;
+  if (!cidade_id && k.cidade && /^[A-Z]{2}$/.test(uf)) {
+    const rc = await api(`operadores/enderecos/referencias?tipo=cidade&q=${encodeURIComponent(String(k.cidade).slice(0, 70))}&uf=${uf}`, { token });
+    const l = Array.isArray(rc.corpo?.dados) ? rc.corpo!.dados as Array<{ id: number | null; nome: string }> : [];
+    cidade_id = l.find((x) => x.id && semAcentoMaiusc(x.nome) === semAcentoMaiusc(k.cidade))?.id ?? null;
+  }
+  const bairroCep = (d?.bairro ?? {}) as { id?: number | null; nome?: string };
+  let bairro_id = Number.isSafeInteger(bairroCep.id) ? bairroCep.id as number : null;
+  for (const nome of [k.bairro, bairroCep.nome, end.bairro && (end.bairro as Record<string, unknown>).nome]) {
+    if (bairro_id || !nome || String(nome).trim().length < 2) continue;
+    const rb = await api(`operadores/enderecos/referencias?tipo=bairro&q=${encodeURIComponent(String(nome).slice(0, 70))}`, { token });
+    const l = Array.isArray(rb.corpo?.dados) ? rb.corpo!.dados as Array<{ id: number | null; nome: string }> : [];
+    bairro_id = l.filter((x) => x.id && semAcentoMaiusc(x.nome) === semAcentoMaiusc(nome)).map((x) => x.id as number).sort((a, b) => a - b)[0] ?? null;
+  }
+  const logradouro = curto(k.logradouro || d?.logradouro || end.logradouro, 90);
+  if (!cidade_id || !bairro_id || !/^[A-Z]{2}$/.test(uf) || !logradouro) return null;
+  return { cidade_id, bairro_id, uf, logradouro };
+}
+
 async function processar(id: string, k: Record<string, unknown>, doc: string, origem: string, registrar: (r: string) => PromiseLike<unknown>, senha: string | null = null): Promise<Record<string, unknown>> {
   const analise = { resultado: "analise" };
   // Pré-cadastro em lote (decisão da Souza Ribeiro em 27/11/2026): cliente ativo do G360 que está na lista
@@ -405,11 +434,21 @@ async function processar(id: string, k: Record<string, unknown>, doc: string, or
       await marcar(id, { auto_status: "revisar", auto_obs: "Faltou telefone, CEP, número ou e-mail para criar a ficha." }); await registrar("dados"); return analise;
     }
     const chave = `portal-${id.replace(/-/g, "")}`;
-    const f = await fetch(base + "operadores/clientes", {
-      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "Idempotency-Key": chave },
-      body: JSON.stringify(corpoFicha), redirect: "error", signal: AbortSignal.timeout(20_000),
-    });
-    const fc = await f.json().catch(() => null) as Record<string, unknown> | null;
+    const postarFicha = async (corpo: Record<string, unknown>, k2: string) => {
+      const r = await fetch(base + "operadores/clientes", {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "Idempotency-Key": k2 },
+        body: JSON.stringify(corpo), redirect: "error", signal: AbortSignal.timeout(20_000),
+      });
+      return { f: r, fc: await r.json().catch(() => null) as Record<string, unknown> | null };
+    };
+    let { f, fc } = await postarFicha(corpoFicha, chave);
+    // Bairro que o G360 não acha pelo CEP (CEP geral ou bairro escrito diferente), decisão de 03/12/2026:
+    // tenta de novo com a cidade do CEP e o bairro digitado no cadastro, se ele já existir no G360.
+    const camposErro = (fc?.erro as Record<string, unknown> | undefined)?.campos;
+    if (f.status === 422 && camposErro && typeof camposErro === "object" && ("bairro_id" in camposErro || "cidade_id" in camposErro)) {
+      const manual = await enderecoManual(token, cep, k, end);
+      if (manual) ({ f, fc } = await postarFicha({ ...corpoFicha, endereco: { ...(corpoFicha.endereco as Record<string, unknown>), ...manual } }, `${chave}-b`));
+    }
     const ficha = (fc?.dados ?? null) as Record<string, unknown> | null;
     if ((f.status !== 201 && f.status !== 200) || !ficha || !Number.isSafeInteger(ficha.id)) {
       const er = (fc?.erro ?? {}) as Record<string, unknown>;
