@@ -87,8 +87,57 @@ export function desenharPreCadastro(o) {
   const situacao = (c) => (c.pedidos ? 'comprou' : c.entrou_em || c.senha_criada_em ? 'entrou' : 'nao');
   const ROTULO = { comprou: ['Comprou pelo portal', 'var(--lima)'], entrou: ['Entrou no portal', '#7fd3ff'], nao: ['Ainda não entrou', 'var(--tx3)'] };
 
+  /** CPF/CNPJ com mais de uma ficha na carteira: no cadastro o portal não sabe qual usar e manda para a equipe. */
+  function repetidos() {
+    const por = new Map();
+    for (const c of st.lista || []) { const d = String(c.documento || ''); if (!d) continue; if (!por.has(d)) por.set(d, []); por.get(d).push(c); }
+    return [...por.entries()].filter(([, v]) => v.length > 1).sort((a, b) => String(a[1][0].nome).localeCompare(String(b[1][0].nome)));
+  }
+  const docFmt = (d) => (d.length === 11 ? `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}` : d.length === 14 ? `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}` : d);
+
+  function painelRepetidos() {
+    const box = $('preBox');
+    if (box.dataset.tipo === 'dup' && box.innerHTML) { box.innerHTML = ''; box.dataset.tipo = ''; return; }
+    box.dataset.tipo = 'dup';
+    const g = repetidos();
+    if (!g.length) { box.innerHTML = '<div class="okmsg" style="margin-top:10px">Nenhum CPF/CNPJ repetido na carteira.</div>'; return; }
+    box.innerHTML = `<div class="panel" style="margin:12px 0 0;padding:12px 14px">
+      <b>⚠ Documentos repetidos (${g.length})</b>
+      <small class="hint" style="display:block;margin:2px 0 8px">Estes CPFs/CNPJs têm mais de uma ficha. No cadastro, o portal não sabe qual usar e o pedido cai para a equipe. E o G360 só libera a senha quando o documento tem <b>uma única ficha ativa</b>. Para cada um: no G360, deixe ativa só a ficha certa e inative as outras; depois toque em <b>✓ Esta é a certa</b> aqui. As outras fichas saem da carteira do portal e o cliente passa a entrar direto.</small>
+      <button class="btn sec" id="preDupCsv" type="button" style="height:36px;margin-bottom:8px">⬇ Baixar lista (Excel)</button>
+      ${g.map(([doc, fs]) => `<div style="border-top:1px solid var(--ln, rgba(255,255,255,.08));padding:8px 0">
+        <div><b>${esc(docFmt(doc))}</b> <small class="hint">· ${fs.length} fichas</small></div>
+        ${fs.map((c) => `<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0">
+          <span style="min-width:70px"><b>${esc(String(c.comprador_codigo))}</b></span>
+          <span style="flex:1;min-width:160px">${esc(c.nome || '')}<small class="hint" style="display:block">${esc(c.cidade || '')}${situacao(c) !== 'nao' ? ' · <b style="color:var(--lima)">já entrou no portal</b>' : ''}</small></span>
+          <button class="btn sec" type="button" style="min-height:44px" data-certa="${esc(String(c.comprador_codigo))}" data-doc="${esc(doc)}">✓ Esta é a certa</button></div>`).join('')}
+      </div>`).join('')}
+      <div id="preDupRes" aria-live="polite"></div></div>`;
+    $('preDupCsv').onclick = () => {
+      const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const linhasCsv = ['CPF/CNPJ;Código da ficha;Nome;Cidade;Já entrou no portal'];
+      g.forEach(([doc, fs]) => fs.forEach((c) => linhasCsv.push([q(docFmt(doc)), c.comprador_codigo, q(c.nome), q(c.cidade), situacao(c) !== 'nao' ? 'Sim' : 'Não'].join(';'))));
+      const url = URL.createObjectURL(new Blob(['\ufeff' + linhasCsv.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+      const a = document.createElement('a'); a.href = url; a.download = 'documentos_repetidos.csv'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    box.querySelectorAll('[data-certa]').forEach((b) => {
+      b.onclick = async () => {
+        if (b.dataset.conf !== '1') { b.dataset.conf = '1'; b.textContent = 'Toque de novo para confirmar'; setTimeout(() => { if (b.isConnected && b.dataset.conf === '1') { b.dataset.conf = ''; b.textContent = '✓ Esta é a certa'; } }, 5000); return; }
+        b.disabled = true; b.textContent = 'Gravando…';
+        try {
+          const r = await o.pre('pre_ficha_certa', { documento: b.dataset.doc, comprador: Number(b.dataset.certa) });
+          toast(`Ficha ${b.dataset.certa} mantida; ${r.removidas} ${r.removidas === 1 ? 'ficha saiu' : 'fichas saíram'} da carteira ✓`);
+          await carregar();
+          if ($('preBox')) { $('preBox').dataset.tipo = ''; painelRepetidos(); }
+        } catch (e) { b.disabled = false; b.dataset.conf = ''; b.textContent = '✓ Esta é a certa'; $('preDupRes').innerHTML = `<div class="okmsg bad">${esc(e.message)}</div>`; }
+      };
+    });
+  }
+
   function pintar() {
     const l = st.lista || [];
+    const nDup = !st.recorte ? repetidos().length : 0;
     const soma = (k) => l.reduce((s, c) => s + Number(c[k] || 0), 0);
     const nEntrou = l.filter((c) => situacao(c) !== 'nao').length;
     const pend = soma('cong_pendentes'); const grav = soma('cong_gravados'); const fora = soma('cong_fora');
@@ -104,6 +153,7 @@ export function desenharPreCadastro(o) {
           <span style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
             ${grav && adm ? '<button class="tool ab" id="preMg" type="button">📉 Margem dos congelados</button>' : ''}
             ${grav && adm ? '<button class="tool ab" id="preLimpa" type="button">🧹 Congelados iguais ou abaixo da tabela</button>' : ''}
+            ${nDup ? `<button class="tool ab" id="preDup" type="button">⚠ Repetidos (${nDup})</button>` : ''}
             ${adm ? '<button class="tool ab" id="preImp" type="button">📥 Importar lote</button>' : ''}
             ${pend && adm ? `<button class="btn pri" id="preCong" type="button" style="height:36px">❄ Congelar no G360 (${pend.toLocaleString('pt-BR')} pendentes)</button>` : ''}</span></div>
         ${l.length ? `<div class="hint" style="margin:6px 0 0">Preços do lote: <b style="color:var(--lima)">${grav.toLocaleString('pt-BR')} congelados no G360</b> · ${pend.toLocaleString('pt-BR')} pendentes${fora ? ` · ${fora.toLocaleString('pt-BR')} ficaram de fora (veja em ❄ Preços do cliente)` : ''}</div>` : ''}
@@ -117,6 +167,7 @@ export function desenharPreCadastro(o) {
         <select id="preCv" aria-label="Curva do cliente"><option value="">Todas as curvas</option>${['A', 'B', 'C'].map((k) => `<option value="${k}" ${st.curva === k ? 'selected' : ''}>Curva ${k} (${l.filter((c) => c.curva === k).length})</option>`).join('')}</select></div>
         <div id="preLinhas"></div>` : (adm ? '<div class="empty2" style="margin:0 16px 16px">Nenhum cliente na carteira ainda. Clique em "📥 Importar lote" e escolha os dois arquivos do lote.</div>' : '<div class="empty2" style="margin:0 16px 16px">Nenhum cliente da sua carteira está nesta lista.</div>')}`;
     $('preImp')?.addEventListener('click', abrirImportar);
+    $('preDup')?.addEventListener('click', painelRepetidos);
     $('preMg')?.addEventListener('click', painelMargem);
     $('preLimpa')?.addEventListener('click', painelLimpeza);
     $('preCong')?.addEventListener('click', abrirCongelar);

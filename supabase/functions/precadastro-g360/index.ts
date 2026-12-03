@@ -80,7 +80,7 @@ async function operador(token: string): Promise<Operador | null> {
      vendedor de um cliente que já tem um é só do administrador (pre_vendedor_definir). Fica no histórico;
    - importar o lote, mudar a configuração e congelar o lote no G360: só o administrador do painel;
    - atualizar um congelado: Preços congelados ("cong"); margem dos congelados: Margens ("mrg") ou "cong". */
-const SO_ADMIN = new Set(["pre_limite_definir", "pre_vencido_liberar", "pre_vendedor_definir", "pre_config_salvar", "pre_importar_clientes", "pre_importar_itens", "pre_congelados_pendentes", "pre_congelados_produtos", "pre_congelados_marcar"]);
+const SO_ADMIN = new Set(["pre_ficha_certa", "pre_limite_definir", "pre_vencido_liberar", "pre_vendedor_definir", "pre_config_salvar", "pre_importar_clientes", "pre_importar_itens", "pre_congelados_pendentes", "pre_congelados_produtos", "pre_congelados_marcar"]);
 const PRECISA: Record<string, string[]> = {
   pre_config_ler: ["cli"], pre_listar: ["cli"], pre_assumir: ["cli", "visita"], pre_preparar: ["cli", "visita"], pre_congelados_cliente: ["cli", "cong"],
   pre_congelado_atualizar: ["cong", "visita"], pre_congelados_gravados: ["mrg", "cong"],
@@ -260,6 +260,23 @@ async function executar(acao: string, d: Record<string, unknown>, op: Operador, 
     const { error } = await admin.from("portal_credito_limite").upsert({ loja, comprador_codigo: comprador, limite: Math.round(limite * 100) / 100, definido_por: op.codigo, atualizado_em: new Date().toISOString() }, { onConflict: "loja,comprador_codigo" });
     if (error) throw error;
     return [200, { ok: true, limite }];
+  }
+  if (acao === "pre_ficha_certa") {
+    // CPF/CNPJ com mais de uma ficha na carteira (03/12/2026): o administrador marca a certa e as outras saem da
+    // carteira do portal (com os preços delas ainda não gravados no G360). O G360 não muda: lá a equipe inativa as outras.
+    const comprador = Number(d.comprador); const documento = texto(d.documento, 20).toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!Number.isSafeInteger(comprador) || comprador <= 0 || !/^[A-Z0-9]{11,14}$/.test(documento)) return [400, { mensagem: "Dados inválidos." }];
+    const { data: fichas, error: e0 } = await admin.from("portal_pre_cadastro").select("comprador_codigo").eq("loja", loja).eq("documento", documento);
+    if (e0) throw e0;
+    const cods = (fichas ?? []).map((f) => Number(f.comprador_codigo));
+    if (!cods.includes(comprador)) return [409, { mensagem: "Esta ficha não está mais na carteira com este documento. Atualize a tela." }];
+    const outras = cods.filter((c) => c !== comprador);
+    if (!outras.length) return [200, { ok: true, removidas: 0 }];
+    const { error: e1 } = await admin.from("portal_pre_congelados").delete().eq("loja", loja).eq("situacao", "pendente").in("comprador_codigo", outras);
+    if (e1) throw e1;
+    const { error: e2 } = await admin.from("portal_pre_cadastro").delete().eq("loja", loja).eq("documento", documento).in("comprador_codigo", outras);
+    if (e2) throw e2;
+    return [200, { ok: true, removidas: outras.length }];
   }
   if (acao === "pre_vencido_liberar") {
     // Administrador libera (ou volta a travar) a compra a prazo mesmo com título vencido (03/12/2026). O limite continua.
