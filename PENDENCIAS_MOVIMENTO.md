@@ -208,3 +208,10 @@ Pedidos e perguntas:
 - `POST operadores/clientes/{cliente}/precos-congelados` com um produto kit (ex.: KIT3DULTRA) responde 422 `DADOS_INVALIDOS` "Use um produto que não seja kit e uma unidade disponível para venda." (`request_id` 1a3db8c090b8dcb5).
 - **Pergunta 1:** o preço do kit no catálogo, na revisão e no pedido usa o preço congelado das peças do cliente (soma das peças)? Ex.: cliente com a base e a tampa congeladas a R$ 79,99 cada: o kit sai por R$ 159,98?
 - **Pergunta 2:** dá para aceitar preço congelado direto no kit?
+
+## Link de senha recusado para cliente antigo achado pelo CNPJ (03/12/2026)
+
+- **Situação (02/12/2026, por volta das 16h10, horário de Brasília):** um cliente antigo preencheu o "Quero ser cliente". `POST operadores/cadastro/cnpj` respondeu `ja_existe: true` com `cliente_id` 5625, e `GET operadores/clientes/5625` abriu a ficha com o mesmo documento. O `PUT .../acesso` liberou o acesso. Em seguida, `POST acessos/links` com o mesmo CNPJ respondeu 404 `CADASTRO_NAO_LOCALIZADO` ("o documento não identifica um cadastro ativo único"). Sem o link, o portal não grava a senha, e o cliente fica esperando a equipe.
+- **Decisão da Souza Ribeiro (03/12/2026):** cliente antigo achado pelo CNPJ tem de entrar direto, sem passar pela equipe.
+- **Pergunta 1:** o que faz o mesmo CNPJ ser "único" em `operadores/cadastro/cnpj` (devolve `cliente_id`) e "não único ou inativo" em `acessos/links`? A ficha 5625 está inativa, ou há outro cadastro com esse CNPJ fora do recorte do usuário técnico?
+- **Pedido:** uma forma de emitir o link (ou gravar a senha) pela ficha que o operador já identificou, por exemplo `POST operadores/clientes/{cliente}/acesso/link`. Outra opção é a ficha do operador trazer a situação do cadastro (ativo ou inativo) e o `PUT` aceitar reativar com a permissão certa, para o portal resolver sem a equipe.
