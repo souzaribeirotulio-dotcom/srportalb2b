@@ -14,6 +14,9 @@ CASOS = [
     ('acima do limite', {'limite': '2500', 'limite_padrao': True, 'em_aberto': '2490', 'vencido': '0', 'atualizado_em': agora}, True, 'disponível'),
     ('dentro do limite', {'limite': '100000', 'limite_padrao': False, 'em_aberto': '0', 'vencido': '0', 'atualizado_em': agora}, False, ''),
     ('cópia velha não trava', {'limite': '2500', 'limite_padrao': True, 'em_aberto': '0', 'vencido': '999', 'atualizado_em': velho}, False, ''),
+    # Liberado pela equipe (03/12/2026): vencido não trava, mas o limite continua valendo.
+    ('vencido liberado', {'limite': '100000', 'limite_padrao': False, 'em_aberto': '300', 'vencido': '120.50', 'atualizado_em': agora, 'vencido_liberado': True}, False, ''),
+    ('vencido liberado acima do limite', {'limite': '2500', 'limite_padrao': True, 'em_aberto': '2490', 'vencido': '120.50', 'atualizado_em': agora, 'vencido_liberado': True}, True, 'disponível'),
 ]
 quem = '11.111.111/0001-11'
 with sync_playwright() as pw:

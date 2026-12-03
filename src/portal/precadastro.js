@@ -194,7 +194,7 @@ export function desenharPreCadastro(o) {
     if (c.credito_limite === undefined) return '';
     const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     const venc = Number(c.credito_vencido) > 0; const estourou = Number(c.credito_em_aberto) >= Number(c.credito_limite);
-    return `<small style="display:block;color:${venc || estourou ? '#ff8a8a' : 'var(--tx3)'}">💳 ${esc(brl(c.credito_em_aberto))} em aberto de ${esc(brl(c.credito_limite))}${c.credito_limite_padrao ? ' (padrão)' : ''}${venc ? ` · <b>${esc(brl(c.credito_vencido))} vencido</b>` : ''}</small>`;
+    return `<small style="display:block;color:${venc || estourou ? '#ff8a8a' : 'var(--tx3)'}">💳 ${esc(brl(c.credito_em_aberto))} em aberto de ${esc(brl(c.credito_limite))}${c.credito_limite_padrao ? ' (padrão)' : ''}${venc ? ` · <b>${esc(brl(c.credito_vencido))} vencido</b>` : ''}${c.credito_vencido_liberado ? ' · <b style="color:var(--lima)">a prazo liberado com vencido</b>' : ''}</small>`;
   }
 
   /** Administrador: limite de crédito do portal deste cliente (vazio = volta para o padrão). */
@@ -203,7 +203,16 @@ export function desenharPreCadastro(o) {
     det.innerHTML = `<div class="panel" style="margin:0;padding:12px 14px"><b>Limite para compra a prazo no portal</b>
       <small class="hint" style="display:block;margin:2px 0 8px">Boleto e prazo só dentro do limite e sem título vencido; Pix e cartão à vista continuam liberados. Deixe vazio para usar o padrão (${esc(Number(padrao).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))}). Em aberto atualizado de hora em hora pelo Contas a Receber do G360${st.credito?.sinc_em ? ` (último: ${esc(new Date(st.credito.sinc_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))})` : ''}.</small>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="inp" data-lv inputmode="decimal" placeholder="${esc(String(padrao))}" value="${c.credito_limite_padrao ? '' : esc(String(c.credito_limite).replace('.', ','))}" style="max-width:180px" aria-label="Limite em reais">
-      <button class="btn pri" data-lok type="button" style="height:38px">Salvar</button></div></div>`;
+      <button class="btn pri" data-lok type="button" style="height:38px">Salvar</button></div>
+      <label class="kchk" style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" data-vlib ${c.credito_vencido_liberado ? 'checked' : ''}> <span><b>Liberar a prazo mesmo com vencido</b><small class="hint" style="display:block;margin:0">O cliente compra no boleto ou a prazo mesmo com título vencido. O limite acima continua valendo. Vale até você desmarcar.</small></span></label></div>`;
+    det.querySelector('[data-vlib]').onchange = async (ev) => {
+      const chk = ev.currentTarget; const liberar = chk.checked; chk.disabled = true;
+      try {
+        await o.pre('pre_vencido_liberar', { comprador: Number(c.comprador_codigo), liberar });
+        c.credito_vencido_liberado = liberar;
+        toast(liberar ? 'A prazo liberado mesmo com vencido ✓' : 'Voltou a travar a prazo com vencido ✓'); linhas();
+      } catch (e) { if (e.status === 401) { o.aoSessaoEncerrada?.(e); return; } toast(e.message); chk.checked = !liberar; chk.disabled = false; }
+    };
     det.querySelector('[data-lok]').onclick = async (ev) => {
       const b = ev.currentTarget; const v = det.querySelector('[data-lv]').value.trim().replace(/\./g, '').replace(',', '.');
       b.disabled = true;

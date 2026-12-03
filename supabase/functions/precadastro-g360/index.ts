@@ -80,7 +80,7 @@ async function operador(token: string): Promise<Operador | null> {
      vendedor de um cliente que já tem um é só do administrador (pre_vendedor_definir). Fica no histórico;
    - importar o lote, mudar a configuração e congelar o lote no G360: só o administrador do painel;
    - atualizar um congelado: Preços congelados ("cong"); margem dos congelados: Margens ("mrg") ou "cong". */
-const SO_ADMIN = new Set(["pre_limite_definir", "pre_vendedor_definir", "pre_config_salvar", "pre_importar_clientes", "pre_importar_itens", "pre_congelados_pendentes", "pre_congelados_produtos", "pre_congelados_marcar"]);
+const SO_ADMIN = new Set(["pre_limite_definir", "pre_vencido_liberar", "pre_vendedor_definir", "pre_config_salvar", "pre_importar_clientes", "pre_importar_itens", "pre_congelados_pendentes", "pre_congelados_produtos", "pre_congelados_marcar"]);
 const PRECISA: Record<string, string[]> = {
   pre_config_ler: ["cli"], pre_listar: ["cli"], pre_assumir: ["cli", "visita"], pre_preparar: ["cli", "visita"], pre_congelados_cliente: ["cli", "cong"],
   pre_congelado_atualizar: ["cong", "visita"], pre_congelados_gravados: ["mrg", "cong"],
@@ -188,20 +188,22 @@ async function executar(acao: string, d: Record<string, unknown>, op: Operador, 
     const comVendedor = (l: Record<string, unknown>) => { const v = vendDe(l); return { ...l, vendedor_codigo: v.codigo || null, vendedor_nome: v.codigo ? v.nome : null }; };
     // Crédito do portal: limite (próprio ou o padrão) e o em aberto copiado do Contas a Receber do G360.
     const cods = linhas.map((l) => Number(l.comprador_codigo));
-    const lim = new Map<number, number>(); const abe = new Map<number, { em_aberto: number; vencido: number }>();
+    const lim = new Map<number, number>(); const abe = new Map<number, { em_aberto: number; vencido: number }>(); const lib = new Set<number>();
     for (let i = 0; i < cods.length; i += 300) {
       const parte = cods.slice(i, i + 300);
-      const [{ data: ls, error: e1 }, { data: as, error: e2 }] = await Promise.all([
+      const [{ data: ls, error: e1 }, { data: as, error: e2 }, { data: lbs, error: e3 }] = await Promise.all([
         admin.from("portal_credito_limite").select("comprador_codigo, limite").eq("loja", loja).in("comprador_codigo", parte),
         admin.from("portal_credito_aberto").select("comprador_codigo, em_aberto, vencido").eq("loja", loja).in("comprador_codigo", parte),
+        admin.from("portal_credito_liberacao").select("comprador_codigo").eq("loja", loja).in("comprador_codigo", parte),
       ]);
-      if (e1) throw e1; if (e2) throw e2;
+      if (e1) throw e1; if (e2) throw e2; if (e3) throw e3;
+      for (const x of lbs ?? []) lib.add(Number(x.comprador_codigo));
       for (const x of ls ?? []) lim.set(Number(x.comprador_codigo), Number(x.limite));
       for (const x of as ?? []) abe.set(Number(x.comprador_codigo), { em_aberto: Number(x.em_aberto), vencido: Number(x.vencido) });
     }
     const { data: cfgC } = await admin.from("portal_config").select("credito_limite_padrao, credito_sinc_em").eq("loja", loja).maybeSingle();
     const padrao = Number(cfgC?.credito_limite_padrao ?? 2500);
-    const credito = (c: number) => ({ credito_limite: lim.get(c) ?? padrao, credito_limite_padrao: !lim.has(c), credito_em_aberto: abe.get(c)?.em_aberto ?? 0, credito_vencido: abe.get(c)?.vencido ?? 0 });
+    const credito = (c: number) => ({ credito_limite: lim.get(c) ?? padrao, credito_limite_padrao: !lim.has(c), credito_em_aberto: abe.get(c)?.em_aberto ?? 0, credito_vencido: abe.get(c)?.vencido ?? 0, credito_vencido_liberado: lib.has(c) });
     const completa = (l: Record<string, unknown>) => ({ ...comVendedor(l), ...credito(Number(l.comprador_codigo)), tipo: String(l.documento ?? "").length === 11 ? "CPF" : "CNPJ", ...(porCod.get(Number(l.comprador_codigo)) ?? { pedidos: 0, valor: 0 }) });
     const credInfo = { padrao, sinc_em: cfgC?.credito_sinc_em ?? null };
     if (admin_) return [200, { dados: linhas.map(completa), recorte: null, credito: credInfo }];
@@ -240,6 +242,19 @@ async function executar(acao: string, d: Record<string, unknown>, op: Operador, 
     const { error } = await admin.from("portal_credito_limite").upsert({ loja, comprador_codigo: comprador, limite: Math.round(limite * 100) / 100, definido_por: op.codigo, atualizado_em: new Date().toISOString() }, { onConflict: "loja,comprador_codigo" });
     if (error) throw error;
     return [200, { ok: true, limite }];
+  }
+  if (acao === "pre_vencido_liberar") {
+    // Administrador libera (ou volta a travar) a compra a prazo mesmo com título vencido (03/12/2026). O limite continua.
+    const comprador = Number(d.comprador);
+    if (!Number.isSafeInteger(comprador) || comprador <= 0) return [400, { mensagem: "Cliente inválido." }];
+    if (d.liberar === true) {
+      const { error } = await admin.from("portal_credito_liberacao").upsert({ loja, comprador_codigo: comprador, liberado_por: op.codigo, liberado_em: new Date().toISOString() }, { onConflict: "loja,comprador_codigo" });
+      if (error) throw error;
+    } else {
+      const { error } = await admin.from("portal_credito_liberacao").delete().eq("loja", loja).eq("comprador_codigo", comprador);
+      if (error) throw error;
+    }
+    return [200, { ok: true, liberado: d.liberar === true }];
   }
   if (acao === "pre_vendedor_definir") {
     // Administrador escolhe, troca ou tira o vendedor de um cliente (vendedor 0 = sem vendedor).

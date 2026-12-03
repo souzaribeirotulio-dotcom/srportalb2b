@@ -35,7 +35,8 @@ export function condicaoAPrazo(c) {
 export function bloqueioCredito(cred, totalPedido) {
   if (!cred || !cred.atualizado_em || Date.now() - new Date(cred.atualizado_em).getTime() > VALIDADE_MS) return null;
   const brl = (v) => new Decimal(v || 0).toNumber().toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-  if (new Decimal(cred.vencido || 0).gt(0)) {
+  // vencido_liberado: a equipe liberou a prazo para este cliente mesmo com vencido (03/12/2026); o limite continua.
+  if (new Decimal(cred.vencido || 0).gt(0) && cred.vencido_liberado !== true) {
     return { motivo: 'vencido', texto: `Você tem ${brl(cred.vencido)} em títulos vencidos. Para comprar a prazo, regularize com a Souza Ribeiro. Você ainda pode comprar pagando com Pix ou cartão à vista.` };
   }
   const usado = new Decimal(cred.em_aberto || 0).plus(new Decimal(totalPedido || 0));
