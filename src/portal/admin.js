@@ -404,7 +404,7 @@ let zapLiberado = false; // aba Pedidos do WhatsApp (decidido pela função, con
 const pode = (k) => { if (k === 'perm') k = 'permissoes'; if (k === 'exe') k = 'executivos'; if (k === 'acessos') k = 'cli'; /* Acessos segue a permissão de Clientes */ if (k === 'ban') k = 'cfg'; // banners seguem a permissão de Configurações
   if (k === 'ofe' || k === 'kits') k = 'prod'; // ofertas e kits seguem a permissão de Produtos
   if (k === 'wpp') k = 'remarketing'; // Remarketing tem permissão própria
-  if (k === 'pzap') return zapLiberado;
+  if (k === 'pzap') return zapLiberado || !!(perms && perms.has('permissoes')); // gestores veem a aba; a função confere o usuário
   return k === 'ini' || k === 'mais' || (perms ? perms.has(k) : PADRAO.includes(k)); };
 
 function carregarPermissoes() {

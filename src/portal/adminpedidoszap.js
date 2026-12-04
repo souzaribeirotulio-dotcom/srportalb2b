@@ -6,7 +6,7 @@
    para o carrinho do cliente no portal (função carrinho-g360), e ele só confirma;
    ou é copiada para lançar no G360. A lista em si vive só nesta tela. */
 import Decimal from 'decimal.js';
-import { chamarPedidosZap, mandarParaCarrinho } from '../api/pedidoszap.js';
+import { chamarPedidosZap, mandarParaCarrinho, situacaoPedidosZap } from '../api/pedidoszap.js';
 import { buscarProdutosOperador, consultarPrecosOperador, consultarClienteOperador, consultarFichaClienteOperador } from '../api/g360.js';
 import { carregarExibicao, nomeExibicao } from '../catalogo/exibicao.js';
 import { buscarLocal } from '../catalogo/busca.js';
@@ -285,7 +285,7 @@ export function desenharPedidosZapPainel(el, contexto) {
     <label class="zp-lbl" for="zpTxt">Mensagem do cliente</label>
     <textarea id="zpTxt" class="inp zp-txt" rows="6" maxlength="6000" placeholder="Ex.: Bom dia! Manda 2 fardos de papel toalha, 1 cx de copo 200ml e 3 pacotes de saco de lixo 100L preto"></textarea>
     <div class="afil"><button class="btn pri" id="zpMontar" type="button">✨ Montar pedido</button><span class="hint" id="zpSt" aria-live="polite" style="margin:0"></span></div>
-    <div id="zpLista"></div>
+    <div id="zpLista"><p class="hint">Depois de montar, aparecem aqui a lista e os botões <b>🛒 Mandar para o carrinho do cliente</b> e <b>📋 Copiar para lançar no G360</b>.</p></div>
     <style>
       .zp-txt{width:100%;min-height:120px;resize:vertical;margin:4px 0 10px;padding:10px;font:inherit;box-sizing:border-box}
       .zp-lbl{display:block;margin-top:12px;font-size:13px;font-weight:600}
@@ -309,4 +309,12 @@ export function desenharPedidosZapPainel(el, contexto) {
   el.querySelector('#zpCliOk').onclick = procurarCliente;
   el.querySelector('#zpCli').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); procurarCliente(); } });
   el.querySelector('#zpMontar').onclick = montar;
+  conferirAcesso();
+}
+
+async function conferirAcesso() {
+  const st = alvo.querySelector('#zpSt');
+  const r = await situacaoPedidosZap(token());
+  if (r.status === 401) { ctx.aoSessaoEncerrada(new Error(r.mensagem)); return; }
+  if (!r.liberado) { st.innerHTML = `<span class="zp-err">${esc(r.mensagem)}</span>`; alvo.querySelector('#zpMontar').disabled = true; }
 }

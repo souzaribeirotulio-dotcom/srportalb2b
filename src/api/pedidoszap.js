@@ -33,3 +33,9 @@ export async function mandarParaCarrinho(token, comprador, linhas) {
   if (!r.ok) { const e = new Error(d.mensagem || 'Não foi possível concluir agora.'); e.status = r.status; throw e; }
   return d.dados;
 }
+
+/** Situação do acesso com o motivo, para a tela explicar (em vez de sumir com a aba). */
+export async function situacaoPedidosZap(token) {
+  try { const d = await chamarPedidosZap(token, 'acesso'); return { liberado: d.liberado === true, mensagem: d.liberado ? '' : 'Pedidos do WhatsApp ainda está em teste e não foi liberado para o seu usuário.' }; }
+  catch (e) { return { liberado: false, mensagem: e.message, status: e.status }; }
+}
