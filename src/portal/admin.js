@@ -47,6 +47,7 @@ import { desenharDashboard } from './dashboard.js';
 import { lerDashboard } from '../api/dashboard.js';
 import { chamarEstoque } from '../api/estoque.js';
 import { chamarPermissoes } from '../api/permissoes.js';
+import { pedidosZapLiberado } from '../api/pedidoszap.js';
 
 const op = { token: null, expira: 0, ultima: 0, minutos: 8, aviso: null };
 let ctx = null;            // { loja, ir }
@@ -83,7 +84,7 @@ function usuarioLembrado() { try { return ehAppInstalado() ? localStorage.getIte
 function lembrarUsuario(u) { try { if (ehAppInstalado() && u) localStorage.setItem(CHAVE_OP_USU, u); } catch { /* sem armazenamento */ } }
 
 function encerrarOperador(mensagem) {
-  gestor = null; perms = null; permsCarregando = null; estoqueOk = false; estoqueAlertas = null; estoqueLendo = false; estoqueVerificado = false; linksVend = null;
+  gestor = null; perms = null; permsCarregando = null; zapLiberado = false; estoqueOk = false; estoqueAlertas = null; estoqueLendo = false; estoqueVerificado = false; linksVend = null;
   op.token = null; op.expira = 0; op.aviso = mensagem || null;
   guardarOp();
   document.body.classList.remove('g360-op');
@@ -126,7 +127,7 @@ export function mostrarAdmin(contexto) {
   restaurarOp();
   // Aviso tocado no celular abre a aba certa (/painel?aba=neg, /painel?aba=cli).
   const abaPedida = new URLSearchParams(location.search).get('aba');
-  if (abaPedida && ['ini', 'vendas', 'estoque', 'visita', 'cli', 'acessos', 'prod', 'cong', 'mrg', 'intel', 'neg', 'souzinha', 'cfg', 'ban', 'ofe', 'kits', 'wpp', 'ocor', 'mais', 'perm', 'exe'].includes(abaPedida)) aba = abaPedida;
+  if (abaPedida && ['ini', 'vendas', 'estoque', 'visita', 'cli', 'acessos', 'prod', 'cong', 'mrg', 'intel', 'neg', 'souzinha', 'cfg', 'ban', 'ofe', 'kits', 'wpp', 'ocor', 'mais', 'perm', 'exe', 'pzap'].includes(abaPedida)) aba = abaPedida;
   modoAppEquipe(true);
   document.body.classList.add('g360-painel');
   document.querySelectorAll('.view').forEach((el) => { el.hidden = el.id !== 'vAdm'; });
@@ -159,6 +160,9 @@ function ligar() {
   // Remarketing (WhatsApp e e-mail): o botão só aparece com a permissão própria 'remarketing' (conferida também pela função).
   if (!abas.querySelector('[data-at="wpp"]') && abas.querySelector('[data-at="cfg"]')) abas.querySelector('[data-at="cfg"]').insertAdjacentHTML('beforebegin', '<button data-at="wpp" hidden>📣 Remarketing</button>');
   if (!$('atWpp')) v.insertAdjacentHTML('beforeend', '<div id="atWpp" hidden><div class="panel" id="wppPanel"></div></div>');
+  // Pedidos do WhatsApp (em teste): o botão só aparece para os usuários liberados na função /api/pedido-whatsapp.
+  if (!abas.querySelector('[data-at="pzap"]') && abas.querySelector('[data-at="cfg"]')) abas.querySelector('[data-at="cfg"]').insertAdjacentHTML('beforebegin', '<button data-at="pzap" hidden>🟢 Pedidos do WhatsApp</button>');
+  if (!$('atPzap')) v.insertAdjacentHTML('beforeend', '<div id="atPzap" hidden><div class="panel" id="pzapPanel"></div></div>');
   if (!$('atOcor')) v.insertAdjacentHTML('beforeend', '<div id="atOcor" hidden><div class="panel" id="ocPanel"></div></div>');
   if (!$('atExe')) v.insertAdjacentHTML('beforeend', '<div id="atExe" hidden><div class="panel" id="exePanel"></div></div>');
   if (!abas.querySelector('[data-at="ini"]')) abas.insertAdjacentHTML('afterbegin', '<button data-at="ini">Início</button><button data-at="vendas" hidden>📊 Vendas</button><button data-at="estoque" hidden>⚠ Estoque em queda <span class="mk" id="estN" style="background:rgba(255,107,107,.16);color:#ff8a8a"></span></button><button data-at="visita">➕ Preparar cliente</button>');
@@ -396,9 +400,11 @@ const NOMES_PERM = {
   permissoes: ['🔐 Permissões', 'Mudar o que cada pessoa vê no painel'],
 };
 let perms = null; let permsCarregando = null; let permsDados = null; let permsErro = '';
+let zapLiberado = false; // aba Pedidos do WhatsApp (decidido pela função, conferindo o usuário no G360)
 const pode = (k) => { if (k === 'perm') k = 'permissoes'; if (k === 'exe') k = 'executivos'; if (k === 'acessos') k = 'cli'; /* Acessos segue a permissão de Clientes */ if (k === 'ban') k = 'cfg'; // banners seguem a permissão de Configurações
   if (k === 'ofe' || k === 'kits') k = 'prod'; // ofertas e kits seguem a permissão de Produtos
   if (k === 'wpp') k = 'remarketing'; // Remarketing tem permissão própria
+  if (k === 'pzap') return zapLiberado;
   return k === 'ini' || k === 'mais' || (perms ? perms.has(k) : PADRAO.includes(k)); };
 
 function carregarPermissoes() {
@@ -408,7 +414,8 @@ function carregarPermissoes() {
     catch (e) { if (e.status === 401) { encerrarOperador(e.message); return; } perms = new Set(PADRAO); permsErro = e.message; }
     finally { permsCarregando = null; }
     aplicarPermissoes();
-    if (!pode(aba)) aba = 'ini';
+    pedidosZapLiberado(op.token).then((ok) => { zapLiberado = ok; aplicarPermissoes(); if (ok && aba === 'pzap') desenharAba(); });
+    if (!pode(aba) && aba !== 'pzap') aba = 'ini';
     desenharAba();
     desenharAvisosPainel(); iniciarMonitorEstoque();
     if (pode('neg')) contarNegociacoes();
@@ -512,9 +519,9 @@ async function desenharPermissoes(msg = '') {
 function desenharAba() {
   if (!pode(aba)) aba = 'ini';
   document.querySelectorAll('#vAdm [data-at]').forEach((b) => b.classList.toggle('on', b.dataset.at === aba));
-  const MAIS = ['acessos', 'vendas', 'estoque', 'prod', 'cong', 'mrg', 'intel', 'souzinha', 'cfg', 'ban', 'ofe', 'kits', 'ocor', 'perm', 'exe', 'wpp', 'mais'];
+  const MAIS = ['acessos', 'vendas', 'estoque', 'prod', 'cong', 'mrg', 'intel', 'souzinha', 'cfg', 'ban', 'ofe', 'kits', 'ocor', 'perm', 'exe', 'wpp', 'pzap', 'mais'];
   document.querySelectorAll('#eqBar [data-eq]').forEach((b) => b.classList.toggle('on', b.dataset.eq === aba || (b.dataset.eq === 'mais' && MAIS.includes(aba))));
-  const ids = { ini: 'atIni', vendas: 'atVendas', estoque: 'atEstoque', visita: 'atVisita', mais: 'atMais', cli: 'atCli', acessos: 'atAcessos', prod: 'atProd', cong: 'atCong', mrg: 'atMrg', intel: 'atIntel', neg: 'atNeg', souzinha: 'atSouzinha', cfg: 'atCfg', ban: 'atBan', ofe: 'atOfe', kits: 'atKits', ocor: 'atOcor', perm: 'atPerm', exe: 'atExe', wpp: 'atWpp' };
+  const ids = { ini: 'atIni', vendas: 'atVendas', estoque: 'atEstoque', visita: 'atVisita', mais: 'atMais', cli: 'atCli', acessos: 'atAcessos', prod: 'atProd', cong: 'atCong', mrg: 'atMrg', intel: 'atIntel', neg: 'atNeg', souzinha: 'atSouzinha', cfg: 'atCfg', ban: 'atBan', ofe: 'atOfe', kits: 'atKits', ocor: 'atOcor', perm: 'atPerm', exe: 'atExe', wpp: 'atWpp', pzap: 'atPzap' };
   Object.entries(ids).forEach(([k, id]) => { $(id).hidden = k !== aba; });
   if ($('aAvisos')) $('aAvisos').classList.toggle('so-inicio', aba !== 'ini');
   if (aba === 'ini') desenharInicio();
@@ -531,6 +538,7 @@ function desenharAba() {
   else if (aba === 'perm') desenharPermissoes();
   else if (aba === 'cfg') desenharConfig();
   else if (aba === 'ban') import('./adminbanners.js').then((m) => m.desenharBannersPainel($('banPanel'), { painel })).catch((e) => toast(e.message));
+  else if (aba === 'pzap') import('./adminpedidoszap.js').then((m) => m.desenharPedidosZapPainel($('pzapPanel'), { token: () => op.token, painel, aoSessaoEncerrada: (e) => encerrarOperador(e.message) })).catch((e) => toast(e.message));
   else if (aba === 'wpp') import('./adminwhatsapp.js').then((m) => m.desenharWhatsappPainel($('wppPanel'), { token: op.token, aoEncerrar: encerrarOperador })).catch((e) => toast(e.message));
   else if (aba === 'kits') import('./adminkits.js').then((m) => m.desenharKitsPainel($('kitsPanel'), { token: () => op.token, aoSessaoEncerrada: (e) => encerrarOperador(e.message) })).catch((e) => toast(e.message));
   else if (aba === 'ofe') import('./adminofertas.js').then((m) => m.desenharOfertasPainel($('ofePanel'), { token: () => op.token, aoSessaoEncerrada: (e) => encerrarOperador(e.message) })).catch((e) => toast(e.message));
@@ -2312,6 +2320,7 @@ const AREAS = [
   ['ban', '🖼️', 'Banners', 'Imagens e vídeos do topo do catálogo'],
   ['ofe', '🏷️', 'Ofertas', 'Limite por cliente nas ofertas'],
   ['kits', '🧩', 'Kits', 'Kits montados no portal (base + tampa…)'],
+  ['pzap', '🟢', 'Pedidos do WhatsApp', 'Montar o pedido a partir da mensagem'],
   ['wpp', '📣', 'Remarketing', 'E-mail e WhatsApp automáticos e manuais'],
   ['ocor', '⚠', 'Ocorrências', 'Avisos do G360 para a equipe'],
   ['exe', '🤝', 'Executivos', 'Parceiros que indicam clientes'],

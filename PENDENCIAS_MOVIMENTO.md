@@ -244,3 +244,7 @@ A Movimento informou a mudança da API (contrato 2026.12.03): cliente com restri
 Ajustado no portal: sem trava por `compra_bloqueada`; aviso neutro "pagamento à vista"; `CONDICAO_INVALIDA` busca as opções de novo; `SEM_CONDICAO_DE_PAGAMENTO` trava o envio com a mensagem da loja; o cadastro não repete recusa definitiva, guarda e mostra o `Retry-After` do 429 e faz no máximo uma nova tentativa em 503.
 Decisão da Souza Ribeiro: o portal continua tirando da lista as condições a prazo pelo limite de crédito/vencido e as escondidas pelo painel (só tira, nunca acrescenta; o G360 confere no servidor).
 **Pendente:** mandar o arquivo do contrato `api-sistemas-externos-2026-12-03.yaml` para ficar na pasta `docs/g360/` (hoje temos o de 19/11).
+
+## Pedido lançado pelo operador em nome do cliente (04/12/2026)
+A Souza Ribeiro recebe muitos pedidos por WhatsApp (texto e áudio). O painel agora tem a aba **Pedidos do WhatsApp** (em teste): a IA lê a mensagem e monta a lista com os produtos e o preço do cliente (`POST operadores/produtos/precos`). Falta o último passo: hoje só a sessão do comprador faz `POST revisoes` e `POST pedidos`, e o login do operador não serve para comprar. Por isso a tela só entrega a lista para a equipe lançar no G360 à mão.
+Pedido: uma operação do operador para revisar e gravar o pedido de um cliente da carteira dele (mesmo corpo de `revisoes`/`pedidos`, com `cliente`, `Idempotency-Key`, vendedor do operador e as mesmas pendências), respeitando os acessos do G360. Assim o pedido do WhatsApp cai no G360 sem redigitar.
