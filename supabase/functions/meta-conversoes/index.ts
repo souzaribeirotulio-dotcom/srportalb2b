@@ -134,7 +134,20 @@ async function processar(c: Record<string, unknown>, req: Request, origem: strin
   // Só enquanto houver META_TEST_EVENT_CODE: um evento de teste para conferir o token e o pixel na aba "Testar eventos".
   if (evento === "teste") return TESTE ? enviarMeta({ ...base_ev, event_name: "PageView", event_id: `teste-${crypto.randomUUID()}`, user_data: user }) : 400;
   // Conferência do GA4 (04/12/2026): um evento "teste_portal" que aparece em Tempo real no Analytics.
-  if (evento === "teste_ga") { if (!ga4Ligado || !ga) return 400; await enviarGa4(ga, "teste_portal"); return 200; }
+  if (evento === "teste_ga") {
+    if (!ga4Ligado || !ga) return 400;
+    await enviarGa4(ga, "teste_portal");
+    // Validação do Google (endpoint de depuração): mostra no log se o corpo está certo e qual ID de medição está em uso (o ID não é segredo).
+    try {
+      const d = await fetch(`https://www.google-analytics.com/debug/mp/collect?measurement_id=${encodeURIComponent(GA4_ID)}&api_secret=${encodeURIComponent(GA4_SECRET)}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ client_id: ga.cid, events: [{ name: "teste_portal", params: { engagement_time_msec: 1, ...(ga.sid ? { session_id: ga.sid } : {}) } }] }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      console.log("meta-conversoes: GA4 depuração", GA4_ID, d.status, JSON.stringify(await d.json().catch(() => null)).slice(0, 300), `chave ${GA4_SECRET.length} car.`);
+    } catch (e) { console.warn("meta-conversoes: GA4 depuração falhou", String((e as Error)?.name ?? "")); }
+    return 200;
+  }
   if (evento === "lead") {
     const doc = String(c.documento ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (!/^[A-Z0-9]{11,14}$/.test(doc)) return 400;
