@@ -14,17 +14,19 @@ export async function cadastroAutomatico(documento, senha = null) {
     const r = await fetch(URL_CAD, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(senha ? { acao: 'cadastrar', documento, senha } : { acao: 'cadastrar', documento }), credentials: 'omit', signal: AbortSignal.timeout(120000) });
     const c = await r.json().catch(() => ({}));
     if (r.ok && c.resultado === 'documento_invalido') return { resultado: 'documento_invalido' };
-    if (r.ok && senha && c.senha === 'pendente') return { resultado: c.resultado === 'criado' ? 'criado' : 'analise', senha: 'pendente' };
+    if (r.ok && senha && c.senha === 'pendente') return { resultado: c.resultado === 'criado' ? 'criado' : 'analise', senha: 'pendente', espera_s: Number(c.espera_s) > 0 ? Number(c.espera_s) : 0 };
     return r.ok && c.resultado === 'criado' ? { resultado: 'criado', senha: c.senha === 'gravada' ? 'gravada' : 'email' } : { resultado: 'analise' };
   } catch { return senha ? { resultado: 'analise', senha: 'pendente' } : { resultado: 'analise' }; }
 }
 
-/** Nova tentativa de gravar a senha (a ficha já está liberada). true = gravada. */
+/** Nova tentativa de gravar a senha. { gravou } · { espera_s } (o G360 pediu para esperar) · { definitivo } (não adianta tentar de novo). */
 export async function concluirSenha(documento, senha) {
-  if (!/\/cadastro-g360$/.test(URL_CAD) || !senha) return false;
+  if (!/\/cadastro-g360$/.test(URL_CAD) || !senha) return { gravou: false, definitivo: true };
   try {
     const r = await fetch(URL_CAD, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'concluir_senha', documento, senha }), credentials: 'omit', signal: AbortSignal.timeout(120000) });
     const c = await r.json().catch(() => ({}));
-    return r.ok && c.resultado === 'criado' && c.senha === 'gravada';
-  } catch { return false; }
+    if (r.ok && c.resultado === 'criado' && c.senha === 'gravada') return { gravou: true };
+    if (r.ok && c.senha === 'pendente') return { gravou: false, espera_s: Number(c.espera_s) > 0 ? Number(c.espera_s) : 0 };
+    return { gravou: false, definitivo: r.ok };
+  } catch { return { gravou: false }; }
 }

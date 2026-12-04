@@ -238,3 +238,9 @@ Perguntas:
 
 - Ficha 1885: depois da recusa `MUITAS_TENTATIVAS` às 17:22:43 UTC, nenhuma chamada a `POST acessos/links` foi feita para esse documento. Às 18:04:28 UTC, 41 minutos depois, a chamada voltou a responder `MUITAS_TENTATIVAS`. O guia diz "3 emissões por documento em 15 minutos". Por quanto tempo o documento fica bloqueado depois de estourar o limite? Há como liberar pelo G360?
 - O guia também diz "10 tentativas de gravar senha por IP em 15 minutos". Todo cadastro com senha do portal grava a senha pelo servidor (função do Supabase), então todos os clientes dividem o mesmo IP. Em campanha, mais de 10 cadastros em 15 minutos travam. Dá para aumentar esse limite para a loja, ou contar por chave de sistema em vez de IP?
+
+## Restrição financeira e reenvio (04/12/2026) — resolvido pela Movimento
+A Movimento informou a mudança da API (contrato 2026.12.03): cliente com restrição financeira entra e compra só à vista (`comprador.somente_a_vista`), `compra_bloqueada` vem sempre false, `GET opcoes` já filtra as condições, e `POST acessos/links` não recusa mais por situação financeira. Era a causa do caso da ficha 1885.
+Ajustado no portal: sem trava por `compra_bloqueada`; aviso neutro "pagamento à vista"; `CONDICAO_INVALIDA` busca as opções de novo; `SEM_CONDICAO_DE_PAGAMENTO` trava o envio com a mensagem da loja; o cadastro não repete recusa definitiva, guarda e mostra o `Retry-After` do 429 e faz no máximo uma nova tentativa em 503.
+Decisão da Souza Ribeiro: o portal continua tirando da lista as condições a prazo pelo limite de crédito/vencido e as escondidas pelo painel (só tira, nunca acrescenta; o G360 confere no servidor).
+**Pendente:** mandar o arquivo do contrato `api-sistemas-externos-2026-12-03.yaml` para ficar na pasta `docs/g360/` (hoje temos o de 19/11).

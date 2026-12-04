@@ -89,7 +89,7 @@ class Sim:
     def comprador_json(self, doc):
         c = self.compradores[doc]
         return {'nome': c['nome'], 'fantasia': c['fantasia'], 'documento': '**.***.***/****-' + doc[-2:], 'trocar_senha': False,
-                'compra_bloqueada': c['bloq'], 'codigo': c['codigo'], 'segmento': None}
+                'compra_bloqueada': False, 'somente_a_vista': c['bloq'], 'codigo': c['codigo'], 'segmento': None}
 
     def doc_do_token(self, req):
         a = req.headers.get('authorization') or ''
@@ -166,8 +166,14 @@ class Sim:
         cond = corpo.get('condicao_pagamento_id')
         if cond == 2 and sub < Decimal('200.00'):
             pend.append({'codigo': 'PEDIDO_MINIMO', 'mensagem': 'O pedido mínimo desta condição é R$ 200,00.', 'responsavel': 'usuario'})
-        if self.compradores[doc]['bloq']:
-            pend.append({'codigo': 'CADASTRO_BLOQUEADO', 'mensagem': 'Seu cadastro está bloqueado para compras. Fale com o seu fornecedor.', 'responsavel': 'fornecedor'})
+        # Restrição financeira (API 2026.12.03): só à vista; condição fora da lista volta como CONDICAO_INVALIDA.
+        if self.compradores[doc]['bloq'] and cond not in (1, None):
+            pend.append({'codigo': 'CONDICAO_INVALIDA', 'mensagem': 'Escolha uma condição de pagamento disponível para o seu cadastro.', 'responsavel': 'usuario'})
+        if self.cenario.get('condicao_invalida_uma_vez') and not self.__dict__.get('ci_feita'):
+            self.ci_feita = True
+            pend.append({'codigo': 'CONDICAO_INVALIDA', 'mensagem': 'Escolha uma condição de pagamento disponível para o seu cadastro.', 'responsavel': 'usuario'})
+        if self.cenario.get('sem_condicao'):
+            pend.append({'codigo': 'SEM_CONDICAO_DE_PAGAMENTO', 'mensagem': 'Não há condição de pagamento configurada para o seu cadastro.', 'responsavel': 'fornecedor'})
         base = json.dumps({k: v for k, v in corpo.items() if k != 'assinatura'}, sort_keys=True) + str(self.preco_versao)
         return {'itens': itens, 'subtotal': str(sub), 'frete': frete, 'taxa_pagamento': '0.00', 'total': str(sub), 'total_fechado': True,
                 'data_prevista': None, 'credito': {'situacao': 'liberado' if not pend else None, 'mensagem': None},
@@ -254,6 +260,12 @@ class Sim:
                 self.foto_cair[mm.group(1)] -= 1; return route.abort()   # limite por IP/servidor ocupado: chega como falha de rede
             return route.fulfill(status=200, headers={**CORS, 'Content-Type': 'image/gif'}, body=GIF)
         if caminho == 'opcoes':
+            self.opcoes_n = self.__dict__.get('opcoes_n', 0) + 1
+            if self.compradores.get(self.doc_do_token(req), {}).get('bloq'):
+                return self.ok(route, {'modalidades': ['entrega', 'retirada'], 'enderecos': [
+                    {'id': 7, 'descricao': 'Matriz', 'endereco': 'Rua Exemplo', 'numero': '100', 'complemento': '', 'cidade': getattr(self, 'cidade_endereco', 'Cidade Exemplo'), 'cep': '38400-000', 'principal': True}],
+                    'pagamento': {'exigido': 'parcelas', 'condicoes': [
+                        {'id': 1, 'descricao': 'À vista', 'parcelas': 1, 'dias': [0], 'pedido_minimo': None, 'parcela_minima': None, 'taxa_por_parcela': None, 'padrao': True, 'pix': False}]}})
             return self.ok(route, {'modalidades': ['entrega', 'retirada'], 'enderecos': [
                 {'id': 7, 'descricao': 'Matriz', 'endereco': 'Rua Exemplo', 'numero': '100', 'complemento': '', 'cidade': getattr(self, 'cidade_endereco', 'Cidade Exemplo'), 'cep': '38400-000', 'principal': True}],
                 'pagamento': {'exigido': 'parcelas', 'condicoes': [
@@ -562,6 +574,10 @@ class Sim:
                     pend['auto_obs'] = 'Senha criada na nova tentativa.'
                     self.compradores[corpo['documento']] = {'senha': senha, 'codigo': pend.get('codigo_g360') or 4242, 'nome': pend.get('razao_social') or 'Cliente Novo Fictício', 'fantasia': '', 'bloq': False}
                     return route.fulfill(status=200, headers=cab, content_type='application/json', body='{"resultado":"criado","senha":"gravada"}')
+                if self.cenario.get('concluir_definitivo'):
+                    return route.fulfill(status=200, headers=cab, content_type='application/json', body='{"resultado":"analise"}')
+                if self.cenario.get('concluir_espera'):
+                    return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps({'resultado': 'analise', 'senha': 'pendente', 'espera_s': self.cenario['concluir_espera']}))
                 return route.fulfill(status=200, headers=cab, content_type='application/json', body='{"resultado":"analise","senha":"pendente"}')
             if corpo.get('acao') == 'cadastrar' and k and self.cenario.get('auto') == 'invalido':
                 self.cadastros.remove(k)  # a função apaga o pedido de documento inválido

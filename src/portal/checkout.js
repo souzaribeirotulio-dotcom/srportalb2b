@@ -69,6 +69,7 @@ function cabecalho() {
 /** Abre a revisão a partir do carrinho. */
 export async function abrirCheckout(contexto) {
   ctx = contexto;
+  condicaoRefeita = false; avisoCondicao = false;
   if (clienteEmAnalise()) { try { (await import('./comum.js')).toast(MSG_ANALISE); } catch { /* sem toast */ } return; }
   abrirModal('mChk');
   if (sessao.token) metaEvento('checkout', { token: sessao.token });
@@ -89,17 +90,7 @@ export async function abrirCheckout(contexto) {
   meuCredito().then((c) => { credito = c; if (revisaoValida() && $('cResumo')) desenharResumo(); });
   prepararLimiteOferta().then(() => { if (revisaoValida() && $('cResumo')) desenharResumo(); }).catch(() => {});
   try {
-    const dados = await consultarOpcoes(sessao.token);
-    // Condições que a equipe escondeu no painel (para todos ou só para este cliente). O G360 continua decidindo o que é liberado.
-    const liberadas = dados.pagamento.condicoes;
-    const ocultas = await condicoesOcultas(liberadas);
-    for (const c of liberadas) if (sempreBloqueada(c)) ocultas.add(Number(c.id));
-    dados.pagamento = { ...dados.pagamento, condicoes: liberadas.filter((c) => !ocultas.has(Number(c.id))), escondidasTodas: liberadas.length > 0 && liberadas.every((c) => ocultas.has(Number(c.id))) };
-    opcoes = dados;
-    if (!dados.modalidades.includes(escolha.modalidade)) escolha.modalidade = dados.modalidades[0] || null;
-    if (!dados.enderecos.some((e) => e.id === Number(escolha.endereco_id))) escolha.endereco_id = (dados.enderecos.find((e) => e.principal) || dados.enderecos[0])?.id ?? null;
-    const conds = dados.pagamento.condicoes;
-    if (!conds.some((c) => c.id === Number(escolha.condicao_id))) escolha.condicao_id = (conds.find((c) => c.padrao) || conds[0])?.id ?? null;
+    await carregarOpcoes();
     desenharBase();
     revisar();
   } catch (e) {
@@ -107,6 +98,36 @@ export async function abrirCheckout(contexto) {
     $('cX').onclick = fechar;
     mostrarMensagemErro($('cErr'), e, { aoTentarDeNovo: () => abrirCheckout(ctx) });
   }
+}
+
+/** GET opcoes do comprador logado (nunca guardado entre sessões). Tira só as condições que a equipe escondeu no painel;
+ *  o G360 continua decidindo o que é liberado (e já filtra o cadastro "só à vista", 04/12/2026). */
+async function carregarOpcoes() {
+  const dados = await consultarOpcoes(sessao.token);
+  const liberadas = dados.pagamento.condicoes;
+  const ocultas = await condicoesOcultas(liberadas);
+  for (const c of liberadas) if (sempreBloqueada(c)) ocultas.add(Number(c.id));
+  dados.pagamento = { ...dados.pagamento, condicoes: liberadas.filter((c) => !ocultas.has(Number(c.id))), escondidasTodas: liberadas.length > 0 && liberadas.every((c) => ocultas.has(Number(c.id))) };
+  opcoes = dados;
+  if (!dados.modalidades.includes(escolha.modalidade)) escolha.modalidade = dados.modalidades[0] || null;
+  if (!dados.enderecos.some((e) => e.id === Number(escolha.endereco_id))) escolha.endereco_id = (dados.enderecos.find((e) => e.principal) || dados.enderecos[0])?.id ?? null;
+  const conds = dados.pagamento.condicoes;
+  if (!conds.some((c) => c.id === Number(escolha.condicao_id))) escolha.condicao_id = (conds.find((c) => c.padrao) || conds[0])?.id ?? null;
+}
+/** CONDICAO_INVALIDA (04/12/2026): a condição escolhida saiu da lista do cadastro. Busca as opções de novo,
+ *  pede outra escolha e revisa de novo (uma vez por abertura do carrinho, para não repetir sozinho). */
+let condicaoRefeita = false; let avisoCondicao = false;
+async function condicaoInvalida(alvo) {
+  if (condicaoRefeita) return false;
+  condicaoRefeita = true;
+  const antes = Number(escolha.condicao_id);
+  try { await carregarOpcoes(); } catch { return false; }
+  if (Number(escolha.condicao_id) === antes) escolha.condicao_id = null;
+  avisoCondicao = true; // fica junto da condição de pagamento até a pessoa escolher outra
+  if (alvo) alvo.innerHTML = '';
+  desenharBase();
+  if (escolha.condicao_id) await revisar();
+  return true;
 }
 
 /** Guarda no Supabase as condições que o G360 liberou para o comprador (a equipe vê na ficha) e devolve as escondidas.
@@ -138,6 +159,8 @@ function desenharBase() {
         ${op.enderecos.length ? '' : '<div class="hint" style="margin-bottom:8px">Nenhum endereço cadastrado ainda.</div>'}
         <button type="button" class="addu" id="qAdd">+ Entregar em outro endereço</button><div id="cNovoEnd"></div></div></div>` : ''}
     ${op.pagamento.exigido !== 'nenhum' ? `<div class="chk-sec"><label>Condição de pagamento</label>
+      ${avisoCondicao ? '<div class="rv-aviso bad" id="cCondInv"><b>Essa forma de pagamento não está disponível para o seu cadastro.</b> Escolha outra forma de pagamento.</div>' : ''}
+      ${sessao.comprador?.somente_a_vista === true ? '<div class="hint" style="margin:0 0 6px">Para este cadastro, o pagamento é à vista: Pix, cartão ou dinheiro.</div>' : ''}
       <div class="pay">${op.pagamento.condicoes.length ? op.pagamento.condicoes.map((c) => `<label><input type="radio" name="pg" value="${c.id}" ${Number(escolha.condicao_id) === c.id ? 'checked' : ''}><span>${esc(c.descricao)}<small>${c.pedido_minimo ? `Pedido mínimo ${esc(dinheiro(c.pedido_minimo))}` : ''}${c.parcelas > 1 ? `${c.pedido_minimo ? ' · ' : ''}${c.parcelas} parcelas` : ''}</small></span></label>`).join('')
         : op.pagamento.escondidasTodas ? '<div class="rv-aviso bad">Nenhuma condição de pagamento disponível no portal para o seu cadastro. Fale com o seu vendedor da Souza Ribeiro.</div>'
         : '<div class="rv-aviso">Nenhuma condição de pagamento liberada para o seu cadastro. A revisão vai indicar o que fazer.</div>'}</div></div>` : ''}
@@ -152,7 +175,7 @@ function desenharBase() {
   if ($('cNeg')) $('cNeg').onclick = () => { fecharModal('mChk'); negociarCarrinho(); };
   box.querySelectorAll('input[name=mod]').forEach((r) => r.onchange = () => { escolha.modalidade = r.value; desenharBase(); revisar(); });
   box.querySelectorAll('input[name=en]').forEach((r) => r.onchange = () => { escolha.endereco_id = Number(r.value); revisar(); });
-  box.querySelectorAll('input[name=pg]').forEach((r) => r.onchange = () => { escolha.condicao_id = Number(r.value); revisar(); });
+  box.querySelectorAll('input[name=pg]').forEach((r) => r.onchange = () => { escolha.condicao_id = Number(r.value); avisoCondicao = false; $('cCondInv')?.remove(); revisar(); });
   const obs = $('cObs');
   const revisarObs = adiar(revisar, 700);
   obs.addEventListener('input', () => { escolha.observacao = obs.value; $('cObsN').textContent = obs.value.length; marcarDesatualizada(); revisarObs(); });
@@ -190,9 +213,11 @@ async function revisar() {
     if (chave !== chaveEscolha() || versao !== versaoCarrinho()) return; // mudou no meio: vale a próxima revisão
     revisao = { versao, chave, dados, requestId, corpo };
     registrarPendenciasFornecedor(dados.pendencias, requestId, 'POST revisoes', true);
+    if ((dados.pendencias || []).some((p) => p.codigo === 'CONDICAO_INVALIDA') && await condicaoInvalida()) return;
     desenharResumo();
   } catch (e) {
     alvo.innerHTML = '';
+    if (e?.codigo === 'CONDICAO_INVALIDA' && await condicaoInvalida(alvo)) return;
     mostrarMensagemErro(alvo, e, { aoTentarDeNovo: revisar });
   }
 }
@@ -209,7 +234,8 @@ function travaCredito() {
 
 function desenharResumo() {
   const r = revisao.dados;
-  const bloqueado = sessao.comprador?.compra_bloqueada === true;
+  // Cadastro sem nenhuma forma de pagamento à vista configurada no G360 (04/12/2026).
+  const bloqueado = (r.pendencias || []).some((p) => p.codigo === 'SEM_CONDICAO_DE_PAGAMENTO');
   const freteValor = r.frete.situacao === 'definido' ? dinheiro(r.frete.valor) : r.frete.situacao === 'gratis' ? 'Grátis' : r.frete.situacao === 'a_combinar' ? 'A combinar' : '—';
   const soFornecedor = (r.pendencias || []).length && r.pendencias.every((p) => p.responsavel === 'fornecedor');
   // Previsão de entrega: só entrega em Uberlândia (regra da Souza Ribeiro).
@@ -232,7 +258,7 @@ function desenharResumo() {
     ${travaCredito() ? `<div class="rv-aviso bad"><b>Limite para compra a prazo</b> — ${esc(travaCredito().texto)}</div>` : ''}
     ${travaOferta().map((x) => `<div class="rv-aviso bad lim-oferta"><b>${esc(x.nome || 'Produto em oferta')}</b> — ${esc(x.mensagem)} Ajuste a quantidade no carrinho.</div>`).join('')}
     ${htmlPendencias(r.pendencias)}
-    ${bloqueado ? '<div class="rv-aviso bad">Seu cadastro está com compras bloqueadas: não é possível enviar o pedido.</div>' : ''}
+    ${bloqueado ? '<div class="rv-aviso bad">Não há forma de pagamento disponível para este cadastro. Fale com a loja.</div>' : ''}
     ${!r.pode_enviar && !bloqueado ? `<div class="hint">${soFornecedor ? 'Essa pendência depende da Souza Ribeiro. Escolha outra opção (por exemplo, Retirada) ou fale com o seu vendedor.' : 'Ajuste o que está indicado acima: a revisão é refeita sozinha.'}</div>` : ''}`;
   const semCondicao = opcoes?.pagamento?.exigido !== 'nenhum' && opcoes?.pagamento?.escondidasTodas === true;
   const podePagar = podePagarAgora();
@@ -346,7 +372,7 @@ function mostrarPix(p) {
 }
 
 async function enviar() {
-  if (!revisaoValida() || !revisao.dados.pode_enviar || sessao.comprador?.compra_bloqueada || travaCredito() || travaOferta().length) return;
+  if (!revisaoValida() || !revisao.dados.pode_enviar || (revisao.dados.pendencias || []).some((p) => p.codigo === 'SEM_CONDICAO_DE_PAGAMENTO') || travaCredito() || travaOferta().length) return;
   if (opcoes?.pagamento?.exigido !== 'nenhum' && opcoes?.pagamento?.escondidasTodas) return;
   if (pagar === 'agora' && podePagarAgora()) { irParaPagamento(); return; }
   const corpo = { ...revisao.corpo, assinatura: revisao.dados.assinatura };
@@ -389,6 +415,10 @@ async function rodarEnvio(opcoesEnvio = {}) {
     $('cEnvio').innerHTML = `<div class="rv-aviso bad"><b>Os valores mudaram.</b> ${esc(r.erro.message)} Confira o resumo atualizado e clique em Confirmar pedido.</div>`;
     $('cResumo').scrollIntoView({ block: 'nearest' });
     return;
+  }
+  if (r.erro?.codigo === 'CONDICAO_INVALIDA') {
+    pendente = null; revisao = null; destravar();
+    if (await condicaoInvalida(alvo)) return;
   }
   if (r.tipo === 'bloqueada') {
     registrarPendenciasFornecedor(r.pendencias, r.erro.requestId, 'POST pedidos');

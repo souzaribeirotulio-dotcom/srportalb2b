@@ -184,7 +184,6 @@ function desenharTopo() {
   $('cartN').textContent = quantidadeLinhas() || '';
   document.querySelectorAll('.hb[data-v],.tabbar [data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === ctx.rota));
   const avisos = [];
-  if (c?.compra_bloqueada) avisos.push('<div class="rv-aviso bad"><b>Compras bloqueadas.</b> Você pode consultar o catálogo, mas não pode enviar pedidos agora. Fale com o seu vendedor da Souza Ribeiro.</div>');
   if (c && !sessao.supabaseOk && !vinculoEmAndamento()) avisos.push('<div class="rv-aviso">Os Produtos recorrentes estão indisponíveis no momento. O resto do portal funciona normalmente.</div>');
   if (!c && sessao.falhaRestaurar) avisos.push('<div class="rv-aviso bad"><b>Não conseguimos confirmar o seu login agora.</b> O servidor demorou a responder; você continua conectado. <button type="button" class="link-aviso" id="avRestaurar">Tentar de novo</button></div>');
   $('g360Avisos').innerHTML = avisos.join('');
@@ -1178,7 +1177,6 @@ export function abrirConta() {
       <div><span>Código de cliente</span><b>${esc(c.codigo ?? '')}</b></div>
       ${c.segmento?.descricao ? `<div><span>Segmento</span><b>${esc(c.segmento.descricao)}</b></div>` : ''}
     </div>
-    ${c.compra_bloqueada ? '<div class="rv-aviso bad">Compras bloqueadas no momento. Fale com o seu vendedor.</div>' : ''}
     <section class="avisos-conta" aria-labelledby="avTit"><h3 id="avTit" style="margin-top:18px">Avisos neste celular</h3><div id="avCorpo" aria-live="polite"><div class="hint">Verificando…</div></div></section>
     ${troca ? `<h3 style="margin-top:18px">Trocar senha</h3>
       <label for="tAtual">Senha atual</label><input id="tAtual" type="password" maxlength="64" autocomplete="current-password">

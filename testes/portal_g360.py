@@ -187,7 +187,7 @@ with sync_playwright() as pw:
     sim = Sim(); sim.cenario['ponte'] = 'fora'
     n = N(pw, sim)
     n.entrar(UB, SB)
-    checar('Compras bloqueadas' in n.tc('#g360Avisos') and 'Produtos recorrentes estão indisponíveis' in n.tc('#g360Avisos'), 'avisos de bloqueio/ponte fora')
+    checar('Compras bloqueadas' not in n.tc('#g360Avisos') and 'Produtos recorrentes estão indisponíveis' in n.tc('#g360Avisos'), 'aviso de bloqueio (não existe mais) ou de ponte fora')
     checar(n.pg.locator('.card .fav').count() == 0, 'botão de lista sem Supabase')
     n.fechar()
     sim = Sim()
@@ -496,7 +496,24 @@ with sync_playwright() as pw:
     n = N(pw, sim)
     n.entrar(UB, SB); n.pg.locator('.card[data-id="110"] .add').click()
     n.abrir_checkout(); n.pg.check('input[name=mod][value=retirada]'); n.esperar_resumo()
-    checar(n.pg.locator('#cOk').is_disabled() and 'bloqueado para compras' in n.tc('#cResumo'), 'bloqueado com envio ligado')
+    # Restrição financeira (API 2026.12.03): entra e compra só à vista, com aviso neutro; sem trava de "compra bloqueada".
+    checar('pagamento é à vista' in n.tc('#chkBox') and 'bloque' not in n.tc('#chkBox').lower(), 'aviso de só à vista')
+    checar(n.pg.locator('input[name=pg]').count() == 1 and not n.pg.locator('#cOk').is_disabled(), f'só à vista com envio liberado: {n.pg.locator("input[name=pg]").count()}')
+    n.fechar()
+    # Condição que saiu da lista no meio do caminho: busca as opções de novo e pede outra escolha (uma vez só).
+    sim.cenario['condicao_invalida_uma_vez'] = True; antes_op = sim.__dict__.get('opcoes_n', 0)
+    n = N(pw, sim)
+    n.entrar(U1, S1); n.pg.locator('.card[data-id="110"] .add').click()
+    n.abrir_checkout(); n.pg.check('input[name=mod][value=retirada]'); n.pg.wait_for_timeout(1500)
+    checar(sim.opcoes_n - antes_op >= 2 and 'não está disponível para o seu cadastro' in n.tc('#chkBox'), f'CONDICAO_INVALIDA: {sim.opcoes_n - antes_op}')
+    sim.cenario['condicao_invalida_uma_vez'] = False
+    n.fechar()
+    sim.cenario['sem_condicao'] = True
+    n = N(pw, sim)
+    n.entrar(U1, S1); n.pg.locator('.card[data-id="110"] .add').click()
+    n.abrir_checkout(); n.pg.check('input[name=mod][value=retirada]'); n.esperar_resumo()
+    checar('Não há forma de pagamento disponível para este cadastro' in n.tc('#cResumo') and n.pg.locator('#cOk').is_disabled(), 'SEM_CONDICAO_DE_PAGAMENTO')
+    sim.cenario['sem_condicao'] = False
     n.fechar()
 
     # ================= ETAPA 10 + ocorrências no painel =================

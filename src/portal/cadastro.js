@@ -414,25 +414,34 @@ export function abrirCadastro(ctx, { jaCliente = false } = {}) {
           ${botao ? '<div class="act" style="justify-content:center"><button type="button" class="btn pri" id="kTentar">Tentar de novo</button></div>' : ''}`;
       };
       const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
-      let gravou = false;
-      for (const ms of [30000, 60000]) {
-        mostrar('Estamos finalizando o seu acesso', 'O sistema está terminando de liberar a sua senha. Isso pode levar até 2 minutos.', false);
-        await esperar(ms);
-        if (!$('mCad')?.classList.contains('open')) break; // fechou a tela: a senha sai da memória
-        gravou = await concluirSenha(d.documento, senha);
-        if (gravou) break;
+      const aberta = () => $('mCad')?.classList.contains('open');
+      const minutos = (seg) => (seg >= 90 ? `${Math.ceil(seg / 60)} minutos` : `${Math.max(1, Math.round(seg))} segundos`);
+      // Orientação da Movimento (04/12/2026): recusa definitiva não é repetida; quando o G360 pede para esperar
+      // (Retry-After), a tela mostra o tempo e só tenta quando a pessoa tocar, depois da espera.
+      let gravou = false; let definitivo = false; let espera = Number(auto.espera_s) || 0;
+      if (!espera) {
+        mostrar('Estamos finalizando o seu acesso', 'O sistema está terminando de liberar a sua senha. Isso pode levar até 1 minuto.', false);
+        await esperar(30000);
+        if (aberta()) { const r = await concluirSenha(d.documento, senha); gravou = r.gravou; definitivo = !!r.definitivo; espera = r.espera_s || 0; }
       }
-      while (!gravou && $('mCad')?.classList.contains('open')) {
-        mostrar('Ainda não conseguimos concluir', 'O seu cadastro está liberado, falta só gravar a senha. Toque em Tentar de novo em alguns instantes.', true);
+      while (!gravou && !definitivo && aberta()) {
+        const libera = Date.now() + espera * 1000;
+        mostrar('Ainda não conseguimos concluir', espera ? `O sistema pediu para aguardar ${minutos(espera)} antes de tentar de novo. O seu cadastro está liberado, falta só gravar a senha. Mantenha esta tela aberta.` : 'O seu cadastro está liberado, falta só gravar a senha. Toque em Tentar de novo em alguns instantes.', true);
+        const bt0 = $('kTentar');
+        if (bt0 && espera) { bt0.disabled = true; const tic = setInterval(() => { const falta = Math.ceil((libera - Date.now()) / 1000); if (!document.body.contains(bt0)) { clearInterval(tic); return; } if (falta <= 0) { clearInterval(tic); bt0.disabled = false; bt0.textContent = 'Tentar de novo'; } else bt0.textContent = `Tentar de novo em ${falta >= 90 ? `${Math.ceil(falta / 60)} min` : `${falta} s`}`; }, 1000); }
         const clicou = await new Promise((ok) => {
           const bt = $('kTentar'); if (!bt) { ok(false); return; }
           // Fechou a tela sem tocar: para de esperar e a senha sai da memória.
-          const vigia = setInterval(() => { if (!$('mCad')?.classList.contains('open') || !document.body.contains(bt)) { clearInterval(vigia); ok(false); } }, 1500);
+          const vigia = setInterval(() => { if (!aberta() || !document.body.contains(bt)) { clearInterval(vigia); ok(false); } }, 1500);
           bt.onclick = () => { clearInterval(vigia); ok(true); };
         });
         if (!clicou) break;
         mostrar('Tentando de novo…', 'Só um instante.', false);
-        gravou = await concluirSenha(d.documento, senha);
+        const r = await concluirSenha(d.documento, senha);
+        gravou = r.gravou; definitivo = !!r.definitivo; espera = r.espera_s || 0;
+      }
+      if (definitivo && !gravou && aberta()) {
+        $('cadBox').innerHTML = `<div class="ok" role="status"><div class="ic2">✓</div><h3>Cadastro recebido</h3><p>Não conseguimos concluir o seu acesso automaticamente. A equipe da Souza Ribeiro vai finalizar e falar com você pelo WhatsApp.</p></div>`;
       }
       if (gravou) auto = { resultado: 'criado', senha: 'gravada' };
       else { senha = null; return; }

@@ -87,21 +87,27 @@ const FORMATO_SENHA = /^[!-~]{6,8}$/;
 
 /** Grava a senha da ficha recém-criada: emite o link no servidor e usa o token na hora.
  *  true = gravada; texto = motivo (código da API), sem token nem senha. */
+/** Segundos do Retry-After da última recusa do G360 (429 ou 503); 0 quando não veio. */
+let ultimoRetryAfter = 0;
+const lerRetryAfter = (r: Response) => { const n = Number(r.headers.get("Retry-After")); return Number.isFinite(n) && n > 0 ? Math.min(Math.round(n), 3600) : 0; };
+/** Falha passageira: o G360 fora do ar (5xx) ou a rede. Recusa definitiva (400, 401, 403, 404, 422) e o limite (429)
+ *  nunca são repetidos sozinhos: cada pedido de link conta no limite de 3 por documento a cada 15 minutos (orientação
+ *  da Movimento, 04/12/2026). */
+const passageira = (x: true | string) => x !== true && (/^(link|senha)_5\d\d$/.test(x) || /^(link|senha)_INDISPONIVEL$/.test(x) || x.startsWith("falha_"));
+/** Texto do motivo com a espera pedida pelo G360, quando veio (vai para a observação do pedido, sem documento nem token). */
+const comEspera = (r: string) => (ultimoRetryAfter && /MUITAS_TENTATIVAS|INDISPONIVEL|_5\d\d$/.test(r) ? `${r}, espere ${ultimoRetryAfter} s` : r);
 async function gravarSenhaDaFichaNova(doc: string, senha: string): Promise<true | string> {
-  // Pedido da Souza Ribeiro (03/12/2026): a senha tem de ficar gravada. Falha passageira (acesso ainda não
-  // liberado, G360 lento ou fora do ar) tenta de novo depois de 5, 10, 15 e 20 segundos. O limite de links
-  // do G360 (429) e as recusas da senha não melhoram esperando: voltam na hora.
-  const passageira = (x: true | string) => x !== true && (x === "link_CADASTRO_SEM_ACESSO" || /^(link|senha)_5\d\d$/.test(x) || x.startsWith("falha_"));
+  // Só uma nova tentativa, e só em falha passageira, depois do Retry-After (sem ele, 5 s; no máximo 30 s).
   const umaVez = () => gravarSenhaUmaVez(doc, senha).catch((e) => `falha_${(e as Error)?.name ?? "erro"}`);
   let r = await umaVez();
-  for (const espera of [5000, 10000, 15000, 20000]) {
-    if (!passageira(r)) break;
-    await new Promise((ok) => setTimeout(ok, espera));
+  if (passageira(r)) {
+    await new Promise((ok) => setTimeout(ok, Math.min(30, ultimoRetryAfter || 5) * 1000));
     r = await umaVez();
   }
   return r;
 }
 async function gravarSenhaUmaVez(doc: string, senha: string): Promise<true | string> {
+  ultimoRetryAfter = 0;
   const chaveSistema = Deno.env.get("G360_CHAVE_SISTEMA")?.trim() ?? "";
   if (!chaveSistema || chaveSistema === "<preencha>") return "sem_chave";
   const l = await fetch(base + "acessos/links", {
@@ -110,12 +116,14 @@ async function gravarSenhaUmaVez(doc: string, senha: string): Promise<true | str
   });
   const lc = await l.json().catch(() => null) as Record<string, unknown> | null;
   const token = (lc?.dados as Record<string, unknown> | undefined)?.token;
+  if (l.status === 429 || l.status === 503) ultimoRetryAfter = lerRetryAfter(l);
   if (l.status !== 201 || typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) return `link_${(lc?.erro as Record<string, unknown> | undefined)?.codigo ?? l.status}`;
   const g = await fetch(base + "acessos/senha", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token, senha_nova: senha }), redirect: "error", signal: AbortSignal.timeout(15_000),
   });
   if (g.status === 204) { await g.body?.cancel(); return true; }
+  if (g.status === 429 || g.status === 503) ultimoRetryAfter = lerRetryAfter(g);
   const gc = await g.json().catch(() => null) as Record<string, unknown> | null;
   return `senha_${(gc?.erro as Record<string, unknown> | undefined)?.codigo ?? g.status}`;
 }
@@ -145,16 +153,22 @@ async function concluirSenha(documentoBruto: string, senha: string): Promise<Rec
   if (Date.now() - Date.parse(k.auto_em) < 15_000) return pendente;
   // Recusa que não melhora esperando (sem e-mail, documento não localizado...): não tenta de novo, porque cada
   // pedido de link conta no limite do G360 (3 por documento a cada 15 minutos), mesmo os recusados (03/12/2026).
-  const motivo = /\((link_[A-Z_0-9]+|senha_[A-Z_0-9]+|falha_[A-Za-z]+)\)/.exec(String(k.auto_obs))?.[1] ?? "";
-  if (motivo && !/MUITAS_TENTATIVAS/.test(motivo) && !(motivo === "link_CADASTRO_SEM_ACESSO" || /^(link|senha)_5\d\d$/.test(motivo) || motivo.startsWith("falha_"))) return { resultado: "analise" };
-  // O G360 travou os links deste documento (no máximo 3 a cada 15 minutos): não gasta outra tentativa antes disso.
-  if (String(k.auto_obs).includes("MUITAS_TENTATIVAS") && Date.now() - Date.parse(k.auto_em) < 15 * 60_000) return pendente;
+  const motivo = /\((link_[A-Z_0-9]+|senha_[A-Z_0-9]+|falha_[A-Za-z]+)[,)]/.exec(String(k.auto_obs))?.[1] ?? "";
+  if (motivo && !/MUITAS_TENTATIVAS/.test(motivo) && !passageira(motivo)) return { resultado: "analise" };
+  // O G360 pediu para esperar (Retry-After; sem ele, 15 minutos): não gasta outra tentativa antes disso.
+  if (/MUITAS_TENTATIVAS|INDISPONIVEL|_5\d\d/.test(motivo)) {
+    const pedida = Number(/espere (\d+) s/.exec(String(k.auto_obs))?.[1] ?? 0) || (/MUITAS_TENTATIVAS/.test(motivo) ? 15 * 60 : 0);
+    const falta = Math.ceil((Date.parse(k.auto_em) + pedida * 1000 - Date.now()) / 1000);
+    if (falta > 0) return { ...pendente, espera_s: falta };
+  }
   await admin.from("portal_cadastros").update({ auto_em: new Date().toISOString() }).eq("id", k.id).eq("loja", LOJA);
   const registrar = (resultado: string) => admin.from("portal_cadastro_auto_log").insert({ loja: LOJA, acao: "cadastrar", resultado: resultado.slice(0, 60) });
   const r = await gravarSenhaDaFichaNova(doc, senha);
   if (r !== true) {
-    await admin.from("portal_cadastros").update({ auto_obs: `${String(k.auto_obs).split(" mas ")[0]} mas ${SEM_SENHA} (${r}). ${DICA_SEM_SENHA}`.slice(0, 600), auto_em: new Date().toISOString() }).eq("id", k.id).eq("loja", LOJA);
-    await registrar(`pre_retela_senha_${r}`.slice(0, 60)); return pendente;
+    await admin.from("portal_cadastros").update({ auto_obs: `${String(k.auto_obs).split(" mas ")[0]} mas ${SEM_SENHA} (${comEspera(r)}). ${DICA_SEM_SENHA}`.slice(0, 600), auto_em: new Date().toISOString() }).eq("id", k.id).eq("loja", LOJA);
+    await registrar(`pre_retela_senha_${r}${ultimoRetryAfter ? `_ra${ultimoRetryAfter}` : ""}`.slice(0, 60));
+    if (!passageira(r) && !/MUITAS_TENTATIVAS/.test(r)) return { resultado: "analise" };
+    return ultimoRetryAfter ? { ...pendente, espera_s: ultimoRetryAfter } : pendente;
   }
   await senhaGravada(k.id, codigo, "Portal (senha na nova tentativa)", `Cliente ${codigo}: senha criada no formulário na nova tentativa automática. ${String(k.auto_obs).split(" mas ")[0]}.`.slice(0, 600));
   await registrar("pre_retela_criado_senha");
@@ -356,8 +370,11 @@ async function liberarESenha(id: string, k: Record<string, unknown>, doc: string
     let r: true | string;
     try { r = await gravarSenhaDaFichaNova(doc, senha); } catch (e) { r = `falha_${(e as Error)?.name ?? "erro"}`; }
     if (r !== true) {
-      await marcar(id, { codigo_g360: codigo, auto_status: "revisar", auto_obs: `${rotulo}: acesso liberado, mas ${SEM_SENHA} (${r}). ${DICA_SEM_SENHA}` });
-      await registrar(`${pre}senha_${r}`.slice(0, 60)); return { resultado: "analise", senha: "pendente" };
+      await marcar(id, { codigo_g360: codigo, auto_status: "revisar", auto_obs: `${rotulo}: acesso liberado, mas ${SEM_SENHA} (${comEspera(r)}). ${DICA_SEM_SENHA}` });
+      await registrar(`${pre}senha_${r}${ultimoRetryAfter ? `_ra${ultimoRetryAfter}` : ""}`.slice(0, 60));
+      // Recusa definitiva: a tela não tenta de novo sozinha (fica para a equipe).
+      if (!passageira(r) && !/MUITAS_TENTATIVAS/.test(r)) return { resultado: "analise" };
+      return { resultado: "analise", senha: "pendente", ...(ultimoRetryAfter ? { espera_s: ultimoRetryAfter } : {}) };
     }
     const notaEmail = emailGravado ? " A ficha estava sem e-mail: o e-mail digitado no cadastro foi gravado nela." : "";
     await senhaGravada(id, codigo, lote ? "Portal (pré-cadastro)" : "Portal (cliente antigo)", lote ? `Cliente ${codigo} do pré-cadastro: acesso liberado e senha criada no formulário.${notaEmail}` : `Cliente antigo ${codigo} (já tinha ficha no G360): acesso liberado e senha criada no formulário. Confira a tabela de preço dele.${notaEmail}`);
@@ -615,10 +632,11 @@ async function processar(id: string, k: Record<string, unknown>, doc: string, or
         await registrar("criado_senha");
         return { resultado: "criado", senha: "gravada" };
       }
-      await registrar(`senha_${r}`.slice(0, 60));
-      // A tela continua com a senha e tenta de novo (concluir_senha); nada de e-mail no meio do caminho.
-      await marcar(id, { auto_status: "revisar", auto_obs: `Ficha ${codigo} criada com acesso liberado, mas ${SEM_SENHA} (${r}). ${DICA_SEM_SENHA}${cpf ? " CPF: confira RG e nome no G360." : ""}${catObs}` });
-      return { resultado: "criado", senha: "pendente" };
+      await registrar(`senha_${r}${ultimoRetryAfter ? `_ra${ultimoRetryAfter}` : ""}`.slice(0, 60));
+      // A tela continua com a senha e tenta de novo (concluir_senha) só em falha passageira ou depois da espera pedida.
+      await marcar(id, { auto_status: "revisar", auto_obs: `Ficha ${codigo} criada com acesso liberado, mas ${SEM_SENHA} (${comEspera(r)}). ${DICA_SEM_SENHA}${cpf ? " CPF: confira RG e nome no G360." : ""}${catObs}` });
+      if (!passageira(r) && !/MUITAS_TENTATIVAS/.test(r)) return { resultado: "analise" };
+      return { resultado: "criado", senha: "pendente", ...(ultimoRetryAfter ? { espera_s: ultimoRetryAfter } : {}) };
     }
     const p = await pedirLink(doc, origem);
     if (p.status !== 202) await marcar(id, { auto_obs: `Ficha ${codigo} criada com acesso liberado, mas o link de senha não saiu (${p.status}). Gere pela ficha.${catObs}` });
