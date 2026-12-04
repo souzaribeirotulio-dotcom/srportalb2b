@@ -56,7 +56,7 @@ function htmlPagamento(g) {
   const n = (g.itens || []).length;
   const resumo = `<div class="m">${esc(horaBr(g.criado_em))} · ${n} ${n === 1 ? 'item' : 'itens'}</div>`;
   let st; let txt; let bt;
-  if (g.status === 'aguardando' && g.checkout_url) {
+  if (g.status === 'aguardando' && (g.checkout_url || g.pix?.qr_code)) {
     st = '<span class="st sit-pag-aguardando">Aguardando pagamento</span>';
     txt = `O pedido é enviado à Souza Ribeiro assim que o pagamento for aprovado. O link vale até as ${esc(soHora(g.expira_em))}.`;
     bt = '<button type="button" class="btn pri" data-pg="pagar">Pagar agora</button><button type="button" class="tool" data-pg="conferir">Já paguei, conferir</button>';

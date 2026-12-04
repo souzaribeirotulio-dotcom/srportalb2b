@@ -262,6 +262,9 @@ function rotuloBotao() { const ok = $('cOk'); if (ok && !ocupado) ok.textContent
 /** Pagar agora: a função refaz a revisão no G360 e cria o link com o total dele; o pedido só vai depois do pagamento. */
 async function irParaPagamento() {
   const alvo = $('cEnvio'); if (!alvo) return;
+  // Pix (04/12/2026): o QR Code aparece aqui no portal, sem abrir o Mercado Pago. Se o Pix não vier, cai no link de sempre.
+  const condAtual = (opcoes?.pagamento?.condicoes || []).find((c) => Number(c.id) === Number(revisao?.dados?.pagamento?.condicao_id ?? escolha.condicao_id));
+  if (ehCondicaoPix(condAtual)) { pagarComPix(alvo); return; }
   // A aba nova abre já no clique (depois da espera o navegador bloquearia); sem ela, o pagamento abre nesta mesma aba.
   let aba = null;
   try { aba = window.open('', '_blank'); if (aba) { aba.opener = null; aba.document.title = 'Mercado Pago'; aba.document.body.innerHTML = '<p style="font-family:sans-serif;padding:24px">Abrindo o pagamento no Mercado Pago…</p>'; } } catch { aba = null; }
@@ -286,6 +289,60 @@ async function irParaPagamento() {
     alvo.innerHTML = `<div class="rv-aviso bad"><b>O pagamento não abriu.</b> ${esc(e?.message || '')} Você pode tentar de novo ou escolher Pagar na entrega.</div>`;
     if (revisaoValida()) desenharResumo();
   }
+}
+
+const URL_MP = /^https:\/\/([a-z0-9-]+\.)*(mercadopago\.com(\.br)?|mercadolivre\.com\.br|mpago\.la)\//;
+function ehCondicaoPix(c) {
+  if (!c) return false;
+  const d = String(c.descricao || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return c.pix === true || /\bpix\b/.test(d);
+}
+async function pagarComPix(alvo) {
+  travar(true);
+  alvo.innerHTML = '<div class="rv-aviso">Gerando o Pix…</div>';
+  try {
+    const r = await criarPagamento(sessao.token, revisao.corpo);
+    marcarPagamentoAberto(true);
+    ocupado = false;
+    if (r.pix?.qr_code) { mostrarPix({ id: r.id, valor: r.valor, expira_em: r.expira_em, pix: r.pix, checkout_url: r.checkout_url }); return; }
+    // O Mercado Pago não gerou o Pix (Pix ainda não liberado na conta): abre o pagamento de sempre.
+    if (!r.checkout_url || !URL_MP.test(r.checkout_url)) throw new Error('Não foi possível abrir o pagamento agora.');
+    if (abrirEmAbaNova(r.checkout_url)) esperarOutraAba({ id: r.id, checkout_url: r.checkout_url, valor: r.valor, expira_em: r.expira_em || new Date(Date.now() + 30 * 60_000).toISOString() });
+  } catch (e) {
+    ocupado = false; travar(false);
+    if (e?.status === 401) { alvo.innerHTML = '<div class="rv-aviso bad">Sua sessão terminou. Entre novamente.</div>'; return; }
+    alvo.innerHTML = `<div class="rv-aviso bad"><b>O pagamento não abriu.</b> ${esc(e?.message || '')} Você pode tentar de novo ou escolher Pagar na entrega.</div>`;
+    if (revisaoValida()) desenharResumo();
+  }
+}
+/** QR Code e "copia e cola" do Pix na própria tela. Confere o pagamento a cada 5 segundos enquanto a janela estiver aberta. */
+function mostrarPix(p) {
+  const img = /^[A-Za-z0-9+/=]+$/.test(String(p.pix.qr_code_base64 || '')) ? `<img src="data:image/png;base64,${p.pix.qr_code_base64}" alt="QR Code do Pix" width="220" height="220" style="display:block;margin:8px auto;background:#fff;padding:8px;border-radius:8px">` : '';
+  caixaPagamento(`<div class="rv-aviso"><b>Pague com Pix</b> · ${esc(dinheiro(p.valor))}${p.expira_em ? ` · vale até as ${esc(horaCurta(p.expira_em))}` : ''}</div>
+    ${img}
+    <div class="hint" style="text-align:center">Abra o app do seu banco, escolha Pix e leia o QR Code, ou copie o código abaixo.</div>
+    <textarea id="pixCod" readonly rows="3" style="width:100%;font-size:12px" aria-label="Código Pix copia e cola">${esc(p.pix.qr_code)}</textarea>
+    <div class="act"><button type="button" class="btn pri" id="pixCopiar" style="min-height:44px">Copiar código Pix</button></div>
+    <div class="rv-aviso" id="pgEstado" aria-live="polite">Aguardando o pagamento… Assim que o Pix for aprovado, o seu pedido é enviado aqui.</div>
+    <div class="hint">Pode fechar esta janela: o pagamento fica em Meus pedidos, como Aguardando pagamento, até vencer.</div>`);
+  $('pixCopiar').onclick = async () => {
+    const t = $('pixCod'); let ok = false;
+    try { await navigator.clipboard.writeText(t.value); ok = true; } catch { try { t.select(); ok = document.execCommand('copy'); } catch { ok = false; } }
+    $('pixCopiar').textContent = ok ? 'Código copiado ✓' : 'Selecione e copie o código';
+  };
+  const fim = p.expira_em ? Date.parse(p.expira_em) + 60_000 : Date.now() + 31 * 60_000;
+  (async () => {
+    while (Date.now() < fim) {
+      await esperar(5000);
+      if (!$('pixCod')?.isConnected || !sessao.ativa) return;
+      let atual = null;
+      try { atual = (await situacaoPagamentos(sessao.token, p.id))[0]; } catch { atual = null; }
+      if (!$('pixCod')?.isConnected) return;
+      if (atual?.status === 'pago' && !atual.pedido_id && atual.corpo) { concluirPago(atual); return; }
+      if (atual && atual.status !== 'aguardando') { acompanhar(atual); return; }
+    }
+    if ($('pgEstado')) $('pgEstado').innerHTML = '<b>O Pix venceu sem pagamento.</b> Nenhum pedido foi enviado. Refaça pelo carrinho para gerar outro.';
+  })();
 }
 
 async function enviar() {
@@ -419,6 +476,7 @@ export async function retomarPagamentos(contexto) {
 /** Meus pedidos → "Aguardando pagamento": pagar (abre o link de novo), conferir ou concluir o pedido já pago. */
 export function retomarPagamentoPendente(contexto, p, acao) {
   ctx = contexto;
+  if (acao === 'pagar' && p.pix?.qr_code) { mostrarPix(p); return; }
   if (acao === 'pagar' && p.checkout_url) { if (abrirEmAbaNova(p.checkout_url)) esperarOutraAba(p); return; }
   if (p.status === 'pago' && !p.pedido_id && p.corpo && p.chave) { concluirPago(p); return; }
   acompanhar(p);
