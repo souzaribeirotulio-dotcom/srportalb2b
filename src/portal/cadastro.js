@@ -323,7 +323,10 @@ export function abrirCadastro(ctx, { jaCliente = false } = {}) {
     const v = (id) => $(id).value.trim();
     const erros = {};
     const pf = ePf();
-    if (!/^[A-Za-z0-9]{11,14}$/.test(v('kDoc').replace(/[^A-Za-z0-9]/g, ''))) erros.kDoc = 'Digite o CNPJ (ou CPF) completo.';
+    { // CPF: 11 números. CNPJ: 14 caracteres (pode ter letras). Outro tamanho é número incompleto ou a mais (04/12/2026).
+      const d = v('kDoc').replace(/[^A-Za-z0-9]/g, '');
+      if (!/^\d{11}$/.test(d) && !/^[A-Za-z0-9]{14}$/.test(d)) erros.kDoc = 'Confira o número: o CPF tem 11 números e o CNPJ tem 14.';
+    }
     if (v('kRazao').length < 2) erros.kRazao = pf ? 'Digite o seu nome completo.' : 'Digite a razão social.';
     if (!v('kSeg')) erros.kSeg = 'Escolha o ramo do negócio (ou “Outro”).';
     if (v('kResp').length < 2) erros.kResp = 'Digite o seu nome.';
