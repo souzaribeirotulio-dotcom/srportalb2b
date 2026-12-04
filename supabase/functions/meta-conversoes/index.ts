@@ -10,6 +10,9 @@
    O navegador nunca manda valor: o da compra vem da API com o token do próprio comprador.
    Vai ao Meta: hash do código do cliente (external_id), IP, navegador e o clique do anúncio (fbc).
    Nunca vai: CPF/CNPJ, nome, e-mail, telefone, token. Nada disso vai para log.
+   Google Analytics 4 (04/12/2026): os mesmos eventos vão também ao GA4 pelo Measurement Protocol, sem tag na página
+   (generate_lead, sign_up, begin_checkout, purchase), com o client_id que o portal guarda no próprio navegador e
+   o user_id = hash do código do cliente. Segredos GA4_MEASUREMENT_ID e GA4_API_SECRET (sem eles, só o Meta).
    Segredos: META_PIXEL_ID, META_CAPI_TOKEN, META_TEST_EVENT_CODE (opcional, só nos testes),
    e os mesmos da painel-g360 (G360_BASE_URL, G360_LOJA, PORTAL_ORIGENS, SUPABASE_*).
    Responde sempre 204 ao navegador (a medição nunca atrapalha a compra).
@@ -32,6 +35,9 @@ const TOKEN_META = Deno.env.get("META_CAPI_TOKEN")?.trim() ?? "";
 const TESTE = Deno.env.get("META_TEST_EVENT_CODE")?.trim() ?? "";
 const VERSAO = Deno.env.get("META_GRAPH_VERSION")?.trim() || "v23.0";
 const base = `${API}/b2b/v1/lojas/${LOJA}/`;
+const GA4_ID = Deno.env.get("GA4_MEASUREMENT_ID")?.trim() ?? "";
+const GA4_SECRET = Deno.env.get("GA4_API_SECRET")?.trim() ?? "";
+const ga4Ligado = /^G-[A-Z0-9]{4,20}$/.test(GA4_ID) && GA4_SECRET.length >= 8;
 
 const hex = (b: ArrayBuffer) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
 const sha = async (t: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)));
@@ -87,6 +93,34 @@ async function enviarMeta(ev: Record<string, unknown>): Promise<number> {
   return r.status;
 }
 
+/** GA4 pelo Measurement Protocol. client_id e sessão vêm do navegador (aleatórios, sem dado pessoal). */
+type Ga = { cid: string; sid?: string; uid?: string; url: string };
+function lerGa(c: Record<string, unknown>, url: string): Ga | null {
+  const g = (c.ga ?? {}) as Record<string, unknown>;
+  const cid = typeof g.cid === "string" && /^\d{6,12}\.\d{9,13}$/.test(g.cid) ? g.cid : "";
+  if (!cid) return null;
+  const sid = typeof g.sid === "string" && /^\d{9,13}$/.test(g.sid) ? g.sid : undefined;
+  return { cid, sid, url };
+}
+async function enviarGa4(ga: Ga | null, nome: string, params: Record<string, unknown> = {}): Promise<void> {
+  if (!ga4Ligado || !ga) return;
+  try {
+    const r = await fetch(`https://www.google-analytics.com/mp/collect?measurement_id=${encodeURIComponent(GA4_ID)}&api_secret=${encodeURIComponent(GA4_SECRET)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: ga.cid, ...(ga.uid ? { user_id: ga.uid } : {}),
+        events: [{ name: nome, params: { ...params, page_location: ga.url, engagement_time_msec: 1, ...(ga.sid ? { session_id: ga.sid } : {}) } }] }),
+      redirect: "error", signal: AbortSignal.timeout(10_000),
+    });
+    if (!r.ok) console.warn("meta-conversoes: GA4 recusou", r.status);
+    await r.body?.cancel();
+  } catch (e) { console.warn("meta-conversoes: GA4 falhou", String((e as Error)?.name ?? "")); }
+}
+/** Manda ao Meta (se configurado) e ao GA4 (se configurado). Devolve o status do Meta, ou 200 quando só o GA4 está ligado. */
+async function enviarTodos(evMeta: Record<string, unknown>, ga: Ga | null, nomeGa: string, paramsGa: Record<string, unknown> = {}): Promise<number> {
+  const [s] = await Promise.all([PIXEL && TOKEN_META ? enviarMeta(evMeta) : Promise.resolve(200), enviarGa4(ga, nomeGa, paramsGa)]);
+  return s;
+}
+
 async function processar(c: Record<string, unknown>, req: Request, origem: string): Promise<number> {
   const evento = String(c.evento || "");
   const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim();
@@ -95,9 +129,12 @@ async function processar(c: Record<string, unknown>, req: Request, origem: strin
   const clique = fbc(c.origem as Origem); if (clique) user.fbc = clique;
   const base_ev = { event_time: Math.floor(Date.now() / 1000), action_source: "website", event_source_url: urlLimpa(c.url, origem) };
   const token = typeof c.token === "string" && tokenComprador.test(c.token) ? c.token : "";
+  const ga = lerGa(c, base_ev.event_source_url);
 
   // Só enquanto houver META_TEST_EVENT_CODE: um evento de teste para conferir o token e o pixel na aba "Testar eventos".
   if (evento === "teste") return TESTE ? enviarMeta({ ...base_ev, event_name: "PageView", event_id: `teste-${crypto.randomUUID()}`, user_data: user }) : 400;
+  // Conferência do GA4 (04/12/2026): um evento "teste_portal" que aparece em Tempo real no Analytics.
+  if (evento === "teste_ga") { if (!ga4Ligado || !ga) return 400; await enviarGa4(ga, "teste_portal"); return 200; }
   if (evento === "lead") {
     const doc = String(c.documento ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (!/^[A-Z0-9]{11,14}$/.test(doc)) return 400;
@@ -105,24 +142,26 @@ async function processar(c: Record<string, unknown>, req: Request, origem: strin
     if (!data?.length) return 404;
     const h = await sha(`${LOJA}:doc:${doc}`);
     if (!(await primeiraVez(`lead:${h}`, "Lead"))) return 208;
-    return enviarMeta({ ...base_ev, event_name: "Lead", event_id: `lead-${h.slice(0, 32)}`, user_data: user });
+    return enviarTodos({ ...base_ev, event_name: "Lead", event_id: `lead-${h.slice(0, 32)}`, user_data: user }, ga, "generate_lead", { currency: "BRL", value: 0 });
   }
   if (!token) return 401;
   const codigo = await comprador(token);
   if (codigo === null) return 401;
-  user.external_id = [await sha(`${LOJA}:${codigo}`)];
+  const idCliente = await sha(`${LOJA}:${codigo}`);
+  user.external_id = [idCliente];
+  if (ga) ga.uid = idCliente.slice(0, 64);
 
   if (evento === "registro") {
     const { data: ac } = await admin.from("portal_acessos").select("primeiro_em").eq("loja", LOJA).eq("comprador_codigo", codigo).maybeSingle();
     if (ac?.primeiro_em && new Date(ac.primeiro_em).getTime() < Date.now() - 86400_000) return 208; // já entrava antes da medição
     if (!(await primeiraVez(`registro:${codigo}`, "CompleteRegistration"))) return 208;
-    return enviarMeta({ ...base_ev, event_name: "CompleteRegistration", event_id: `registro-${codigo}`, user_data: user });
+    return enviarTodos({ ...base_ev, event_name: "CompleteRegistration", event_id: `registro-${codigo}`, user_data: user }, ga, "sign_up", { method: "portal" });
   }
   if (evento === "checkout") {
     const k = `${codigo}`; if ((recentes.get(k) ?? 0) > Date.now() - 60_000) return 208;
     recentes.set(k, Date.now());
     const id = typeof c.event_id === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(c.event_id) ? c.event_id : crypto.randomUUID();
-    return enviarMeta({ ...base_ev, event_name: "InitiateCheckout", event_id: `checkout-${id}`, user_data: user });
+    return enviarTodos({ ...base_ev, event_name: "InitiateCheckout", event_id: `checkout-${id}`, user_data: user }, ga, "begin_checkout", { currency: "BRL" });
   }
   if (evento === "compra") {
     const pid = Number(c.pedido_id);
@@ -134,13 +173,16 @@ async function processar(c: Record<string, unknown>, req: Request, origem: strin
     if (!/^\d+(\.\d+)?$/.test(total)) return 422;
     if (!(await primeiraVez(`compra:${pid}`, "Purchase"))) return 208;
     const itens = Array.isArray(p?.itens) ? (p!.itens as Array<Record<string, unknown>>).slice(0, 100) : [];
-    return enviarMeta({
+    return enviarTodos({
       ...base_ev, event_name: "Purchase", event_id: `pedido-${pid}`, user_data: user,
       custom_data: {
         currency: "BRL", value: Number(total), order_id: String(pid), content_type: "product", num_items: itens.length,
         content_ids: itens.map((i) => String(i.produto_id)),
         contents: itens.map((i) => ({ id: String(i.produto_id), quantity: Math.max(1, Math.round(Number(i.quantidade) || 1)) })),
       },
+    }, ga, "purchase", {
+      currency: "BRL", value: Number(total), transaction_id: String(pid),
+      items: itens.slice(0, 50).map((i) => ({ item_id: String(i.produto_id), item_name: String(i.nome ?? i.produto_id).slice(0, 100), quantity: Math.max(1, Math.round(Number(i.quantidade) || 1)) })),
     });
   }
   return 400;
@@ -155,7 +197,7 @@ Deno.serve(async (req) => {
     return new Response(null, { status: 204, headers: h });
   }
   if (req.method !== "POST") return new Response(null, { status: 405, headers: h });
-  if (!PIXEL || !TOKEN_META) return new Response(null, { status: 204, headers: h }); // medição desligada
+  if (!(PIXEL && TOKEN_META) && !ga4Ligado) return new Response(null, { status: 204, headers: h }); // medição desligada
   try {
     const t = await req.text();
     if (t.length > 4000) return new Response(null, { status: 204, headers: h });

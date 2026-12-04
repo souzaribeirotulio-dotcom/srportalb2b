@@ -27,12 +27,26 @@ function lerOrigem() {
   } catch { return null; }
 }
 
+/** Identificador anônimo do navegador para o Google Analytics (número aleatório + data, como o do próprio GA4),
+ *  e a sessão (30 min sem uso abre outra). Não tem dado pessoal; vai só para a função, que manda ao GA4. */
+function idGa() {
+  try {
+    let cid = localStorage.getItem('sr:ga:cid');
+    if (!/^\d{6,12}\.\d{9,13}$/.test(cid || '')) { cid = `${Math.floor(Math.random() * 2147483647)}.${Math.floor(Date.now() / 1000)}`; localStorage.setItem('sr:ga:cid', cid); }
+    let s = JSON.parse(localStorage.getItem('sr:ga:sess') || 'null');
+    if (!s || !(s.ult > Date.now() - 30 * 60_000)) s = { id: String(Math.floor(Date.now() / 1000)) };
+    s.ult = Date.now(); localStorage.setItem('sr:ga:sess', JSON.stringify(s));
+    return { cid, sid: s.id };
+  } catch { return null; }
+}
+
 /** evento: 'lead' | 'registro' | 'checkout' | 'compra'. dados: {documento} | {token} | {token, pedido_id}. */
 export function metaEvento(evento, dados = {}) {
   try {
     if (!URL_FN.startsWith('https://')) return;
     const o = lerOrigem();
-    const corpo = { evento, ...dados, url: location.origin + location.pathname, ...(o?.fbclid ? { origem: { fbclid: o.fbclid, ts: o.ts } } : {}) };
+    const ga = idGa();
+    const corpo = { evento, ...dados, url: location.origin + location.pathname, ...(o?.fbclid ? { origem: { fbclid: o.fbclid, ts: o.ts } } : {}), ...(ga ? { ga } : {}) };
     if (evento === 'checkout') corpo.event_id = crypto.randomUUID?.() || String(Date.now());
     fetch(URL_FN, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo), keepalive: true }).catch(() => {});
   } catch { /* nunca atrapalha */ }
