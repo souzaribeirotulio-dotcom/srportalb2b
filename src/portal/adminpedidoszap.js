@@ -2,10 +2,11 @@
    O vendedor escolhe o cliente e cola a mensagem do WhatsApp. A IA (/api/pedido-whatsapp) separa os itens
    e escolhe os produtos entre candidatos que o painel buscou (Produtos recorrentes do cliente + busca do
    portal + busca do G360). Preço e disponível vêm do G360 (POST operadores/produtos/precos), nunca da IA.
-   A API não tem rota de pedido pelo operador, então a tela entrega a lista pronta para lançar no G360
-   (pendência anotada no PENDENCIAS_MOVIMENTO.md). Nada é gravado: a lista vive só nesta tela. */
+   A API não tem rota de pedido pelo operador (pendência no PENDENCIAS_MOVIMENTO.md). Então a lista vai
+   para o carrinho do cliente no portal (função carrinho-g360), e ele só confirma;
+   ou é copiada para lançar no G360. A lista em si vive só nesta tela. */
 import Decimal from 'decimal.js';
-import { chamarPedidosZap } from '../api/pedidoszap.js';
+import { chamarPedidosZap, mandarParaCarrinho } from '../api/pedidoszap.js';
 import { buscarProdutosOperador, consultarPrecosOperador, consultarClienteOperador, consultarFichaClienteOperador } from '../api/g360.js';
 import { carregarExibicao, nomeExibicao } from '../catalogo/exibicao.js';
 import { buscarLocal } from '../catalogo/busca.js';
@@ -186,8 +187,9 @@ function desenharLinhas() {
     <div class="afil" style="margin-top:8px"><button class="btn sec" type="button" id="zpAdd">+ Adicionar item</button></div>
     ${observacoes ? `<div class="zp-obs"><b>Observações da mensagem:</b> ${esc(observacoes)}</div>` : ''}
     <div class="zp-tot">Total estimado: <b>${esc(dinheiro(total.toFixed(2)))}</b>${semPreco ? ` <small>(${semPreco} sem preço)</small>` : ''}<small>Estimativa com o preço do cliente (congelado quando houver). O valor final é o do G360.</small></div>
-    <div class="afil"><button class="btn pri" type="button" id="zpCopiar">📋 Copiar para lançar no G360</button><button class="btn sec" type="button" id="zpCopiar2">Copiar lista para o WhatsApp</button><button class="btn sec" type="button" id="zpLimpar">Limpar</button></div>
-    <p class="hint">“Copiar para lançar” copia código, quantidade e preço de cada linha, separados por tabulação (cola direto numa planilha ou serve de guia no G360). Itens sem produto ficam de fora.</p>`;
+    <div class="afil"><button class="btn pri" type="button" id="zpCarrinho">🛒 Mandar para o carrinho do cliente</button><button class="btn sec" type="button" id="zpCopiar">📋 Copiar para lançar no G360</button><button class="btn sec" type="button" id="zpCopiar2">Copiar lista para o WhatsApp</button><button class="btn sec" type="button" id="zpLimpar">Limpar</button></div>
+    <div id="zpCarSt" aria-live="polite"></div>
+    <p class="hint"><b>Mandar para o carrinho</b> soma os itens ao carrinho do cliente no portal; ele entra, confere e confirma, e o pedido cai no G360 pelo caminho normal (com preço, estoque e crédito conferidos na hora). “Copiar para lançar” copia código, quantidade e preço de cada linha, separados por tabulação (cola direto numa planilha ou serve de guia no G360). Itens sem produto ficam de fora.</p>`;
   ligarLinhas(el);
 }
 
@@ -240,7 +242,27 @@ function ligarLinhas(el) {
     let tot = new Decimal(0); linhas.forEach((l) => { const s = subtotal(l); if (s) tot = tot.plus(s); });
     copiar(`Seu pedido:\n${ls.join('\n')}\n\nTotal: ${dinheiro(tot.toFixed(2))}`, 'Resumo copiado. Cole na conversa do cliente para confirmar.');
   };
+  el.querySelector('#zpCarrinho').onclick = mandarCarrinho;
   el.querySelector('#zpLimpar').onclick = () => { linhas = []; observacoes = ''; alvo.querySelector('#zpTxt').value = ''; desenharLinhas(); };
+}
+
+async function mandarCarrinho() {
+  const st = alvo.querySelector('#zpCarSt');
+  if (!cliente) { toast('Escolha o cliente primeiro.'); return; }
+  const itens = linhas.filter((l) => l.id).map((l) => { const p = precos.get(l.id) || l.candidatos.find((c) => c.id === l.id) || {}; return { produto_id: l.id, quantidade: l.quantidade, nome: nomeP(p), codigo: String(p.codigo || ''), unidadeNome: p.unidade || 'UN' }; });
+  if (!itens.length) { toast('Nenhum item com produto para mandar.'); return; }
+  const semProd = linhas.length - itens.length;
+  if (!confirm(`Pôr ${itens.length} ite${itens.length === 1 ? 'm' : 'ns'} no carrinho de ${cliente.nome}?${semProd ? `\n${semProd} sem produto ficam de fora.` : ''}\nSe já houver itens no carrinho dele, as quantidades são somadas.`)) return;
+  const b = alvo.querySelector('#zpCarrinho'); b.disabled = true; st.innerHTML = '<div class="hint">Mandando…</div>';
+  try {
+    try { await mandarParaCarrinho(token(), cliente.codigo, itens); } catch (e) { if (e.status === 401) { ctx.aoSessaoEncerrada(e); return; } throw e; }
+    if (!clientesPortal) { try { clientesPortal = (await ctx.painel('clientes_listar')).dados || []; } catch { clientesPortal = null; } }
+    const jaEntrou = !clientesPortal || clientesPortal.some((c) => Number(c.codigo) === Number(cliente.codigo));
+    const msg = `Olá! Montei o seu pedido no portal da Souza Ribeiro. É só entrar, conferir e confirmar: https://portal.souzaribeiro.net/carrinho${jaEntrou ? '' : '\nSe for o seu primeiro acesso, clique em "Quero ser cliente" para criar a sua senha.'}`;
+    st.innerHTML = `<div class="zp-obs">✅ Itens no carrinho do cliente. Mande para ele confirmar:<textarea class="inp zp-txt" rows="3" readonly>${esc(msg)}</textarea><button class="btn sec" type="button" id="zpCopMsg">Copiar mensagem</button>${jaEntrou ? '' : '<br><small class="zp-err">Este cliente ainda não entrou no portal: ele precisa criar a senha antes de ver o carrinho.</small>'}</div>`;
+    st.querySelector('#zpCopMsg').onclick = () => copiar(msg, 'Mensagem copiada. Cole na conversa do cliente.');
+  } catch (e) { st.innerHTML = `<div class="rv-aviso bad">${esc(e.message)}</div>`; }
+  finally { b.disabled = false; }
 }
 
 async function copiar(texto, ok) {

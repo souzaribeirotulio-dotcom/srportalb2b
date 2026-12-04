@@ -7,3 +7,6 @@ verify_jwt = false
 verify_jwt = false
 [functions.permissoes-g360]
 verify_jwt = false
+
+[functions.carrinho-g360]
+verify_jwt = false

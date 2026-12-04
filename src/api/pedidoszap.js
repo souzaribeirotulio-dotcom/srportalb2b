@@ -19,3 +19,17 @@ export async function chamarPedidosZap(token, acao, dados = {}) {
 export async function pedidosZapLiberado(token) {
   try { return (await chamarPedidosZap(token, 'acesso')).liberado === true; } catch { return false; }
 }
+
+/* Função carrinho-g360 (Supabase): põe os itens no carrinho do cliente no portal. */
+const URL_CARRINHO = String(import.meta.env.VITE_PONTE_URL || '').trim().replace(/\/ponte-g360$/, '/carrinho-g360');
+export async function mandarParaCarrinho(token, comprador, linhas) {
+  if (!/\/carrinho-g360$/.test(URL_CARRINHO)) throw new Error('Carrinho não configurado neste site.');
+  let r;
+  try {
+    r = await fetch(URL_CARRINHO, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, comprador, linhas }), credentials: 'omit', signal: AbortSignal.timeout(30000) });
+  } catch { const e = new Error(MENSAGEM_REDE); e.status = 0; throw e; }
+  let d = {};
+  try { d = await r.json(); } catch { /* sem corpo */ }
+  if (!r.ok) { const e = new Error(d.mensagem || 'Não foi possível concluir agora.'); e.status = r.status; throw e; }
+  return d.dados;
+}
