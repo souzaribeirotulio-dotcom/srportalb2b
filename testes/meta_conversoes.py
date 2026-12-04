@@ -30,6 +30,17 @@ with sync_playwright() as pw:
     checar(ck.get('origem', {}).get('fbclid') == 'IwAR_teste_clique_123' and ck.get('token'), f'checkout sem clique ou token: {ck}')
     checar(all('value' not in a and 'valor' not in a and 'total' not in a for a in avisos), 'valor saiu do navegador')
     checar(not any('facebook' in u or 'fbevents' in u for u in scripts), f'script do Meta carregado: {[u for u in scripts if "facebook" in u]}')
+    pv = [a for a in avisos if a['evento'] == 'pagina']
+    checar(len(pv) >= 1, f'sem page view na abertura: {ev}')
+    checar(all('?' not in a.get('url', '') and 'fbclid' not in a.get('url', '') for a in pv), f'page view com a busca no endereço: {pv}')
+    checar(all('token' not in a and 'documento' not in a for a in pv), 'page view levou token ou documento')
+    n = len(pv); pg.evaluate("history.pushState(null,'','/minha-conta')"); pg.wait_for_timeout(1500)
+    checar(len([a for a in avisos if a['evento'] == 'pagina']) == n + 1, 'troca de endereço sem page view')
+    pg.evaluate("history.replaceState(null,'','/minha-conta')"); pg.wait_for_timeout(1500)
+    checar(len([a for a in avisos if a['evento'] == 'pagina']) == n + 1, 'mesmo endereço contou duas vezes')
+    # Tem de dar erro (não pode sair aviso): página de senha.
+    pg.evaluate("history.pushState(null,'','/definir-senha')"); pg.wait_for_timeout(1500)
+    checar(len([a for a in avisos if a['evento'] == 'pagina']) == n + 1, 'page view saiu na página de senha')
     pg.evaluate("import('/src/estado/eventos.js').catch(()=>null)")
     br.close()
 print('FALHAS:', falhas) if falhas else print('Meta pelo servidor: todos os testes passaram.')

@@ -40,7 +40,7 @@ function idGa() {
   } catch { return null; }
 }
 
-/** evento: 'lead' | 'registro' | 'checkout' | 'compra'. dados: {documento} | {token} | {token, pedido_id}. */
+/** evento: 'lead' | 'registro' | 'checkout' | 'compra' | 'pagina'. dados: {documento} | {token} | {token, pedido_id} | {titulo}. */
 export function metaEvento(evento, dados = {}) {
   try {
     if (!URL_FN.startsWith('https://')) return;
@@ -49,5 +49,35 @@ export function metaEvento(evento, dados = {}) {
     const corpo = { evento, ...dados, url: location.origin + location.pathname, ...(o?.fbclid ? { origem: { fbclid: o.fbclid, ts: o.ts } } : {}), ...(ga ? { ga } : {}) };
     if (evento === 'checkout') corpo.event_id = crypto.randomUUID?.() || String(Date.now());
     fetch(URL_FN, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo), keepalive: true }).catch(() => {});
+  } catch { /* nunca atrapalha */ }
+}
+
+/* Página vista (04/12/2026): a cada endereço novo, um aviso à função, que manda page_view ao GA4 e PageView ao Meta.
+   Vai só o endereço sem busca nem # e o título da aba. Fora: painel da equipe, executivo e página de senha.
+   Espera 1 s depois da troca (o título se acerta e redirecionamentos em sequência contam uma vez só)
+   e não repete o mesmo endereço em menos de 30 min. */
+const FORA = /^\/(painel|executivo|definir-senha)(\/|$)/;
+let ultimaPagina = { c: '', em: 0 };
+let esperaPagina = null;
+function paginaMudou() {
+  clearTimeout(esperaPagina);
+  esperaPagina = setTimeout(() => {
+    try {
+      const c = location.pathname.replace(/\/+$/, '') || '/';
+      if (FORA.test(c)) return;
+      if (ultimaPagina.c === c && ultimaPagina.em > Date.now() - 30 * 60_000) return;
+      ultimaPagina = { c, em: Date.now() };
+      metaEvento('pagina', { titulo: String(document.title || '').slice(0, 100) });
+    } catch { /* nunca atrapalha */ }
+  }, 1000);
+}
+export function ligarPaginasVistas() {
+  try {
+    for (const m of ['pushState', 'replaceState']) {
+      const orig = history[m];
+      history[m] = function (...a) { const r = orig.apply(this, a); paginaMudou(); return r; };
+    }
+    window.addEventListener('popstate', paginaMudou);
+    paginaMudou();
   } catch { /* nunca atrapalha */ }
 }

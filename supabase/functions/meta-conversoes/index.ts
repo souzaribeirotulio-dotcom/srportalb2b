@@ -7,11 +7,12 @@
      {evento: "registro", token, origem?, url?}          → CompleteRegistration, uma vez por comprador (primeiro login)
      {evento: "checkout", token, event_id, origem?, url?} → InitiateCheckout (no máximo 1 por minuto por comprador)
      {evento: "compra", token, pedido_id, origem?, url?} → Purchase com o valor e os itens lidos de GET pedidos/{id}
+     {evento: "pagina", titulo?, origem?, url?}          → PageView (Meta) e page_view (GA4); sem token, no máximo 1 por endereço a cada 10 s por IP
    O navegador nunca manda valor: o da compra vem da API com o token do próprio comprador.
    Vai ao Meta: hash do código do cliente (external_id), IP, navegador e o clique do anúncio (fbc).
    Nunca vai: CPF/CNPJ, nome, e-mail, telefone, token. Nada disso vai para log.
    Google Analytics 4 (04/12/2026): os mesmos eventos vão também ao GA4 pelo Measurement Protocol, sem tag na página
-   (generate_lead, sign_up, begin_checkout, purchase), com o client_id que o portal guarda no próprio navegador e
+   (generate_lead, sign_up, begin_checkout, purchase e page_view), com o client_id que o portal guarda no próprio navegador e
    o user_id = hash do código do cliente. Segredos GA4_MEASUREMENT_ID e GA4_API_SECRET (sem eles, só o Meta).
    Segredos: META_PIXEL_ID, META_CAPI_TOKEN, META_TEST_EVENT_CODE (opcional, só nos testes),
    e os mesmos da painel-g360 (G360_BASE_URL, G360_LOJA, PORTAL_ORIGENS, SUPABASE_*).
@@ -67,6 +68,7 @@ async function primeiraVez(chave: string, evento: string): Promise<boolean> {
   return !error;
 }
 const recentes = new Map<string, number>();
+const paginasRecentes = new Map<string, number>();
 
 type Origem = { fbclid?: unknown; ts?: unknown };
 function fbc(o: Origem | undefined): string | undefined {
@@ -147,6 +149,14 @@ async function processar(c: Record<string, unknown>, req: Request, origem: strin
       console.log("meta-conversoes: GA4 depuração", GA4_ID, d.status, JSON.stringify(await d.json().catch(() => null)).slice(0, 300), `chave ${GA4_SECRET.length} car.`);
     } catch (e) { console.warn("meta-conversoes: GA4 depuração falhou", String((e as Error)?.name ?? "")); }
     return 200;
+  }
+  if (evento === "pagina") {
+    const k = `p:${ip}:${base_ev.event_source_url}`; const agora = Date.now();
+    if ((paginasRecentes.get(k) ?? 0) > agora - 10_000) return 208;
+    if (paginasRecentes.size > 5000) paginasRecentes.clear();
+    paginasRecentes.set(k, agora);
+    const titulo = String(c.titulo ?? "").replace(/[\u0000-\u001f<>]/g, "").slice(0, 100);
+    return enviarTodos({ ...base_ev, event_name: "PageView", event_id: `pv-${crypto.randomUUID()}`, user_data: user }, ga, "page_view", titulo ? { page_title: titulo } : {});
   }
   if (evento === "lead") {
     const doc = String(c.documento ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
