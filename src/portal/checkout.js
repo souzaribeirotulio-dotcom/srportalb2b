@@ -509,7 +509,7 @@ export function retomarPagamentoPendente(contexto, p, acao) {
   if (acao === 'pagar' && p.pix?.qr_code) { mostrarPix(p); return; }
   if (acao === 'pagar' && p.checkout_url) { if (abrirEmAbaNova(p.checkout_url)) esperarOutraAba(p); return; }
   if (p.status === 'pago' && !p.pedido_id && p.corpo && p.chave) { concluirPago(p); return; }
-  acompanhar(p);
+  acompanhar(p, 3); // "Já paguei, conferir": resposta em uns 10 segundos, sem ficar preso na tela
 }
 
 function caixaPagamento(html) {
@@ -517,27 +517,33 @@ function caixaPagamento(html) {
   $('chkBox').innerHTML = `<h3>Pagamento do pedido</h3>${html}`;
 }
 
-async function acompanhar(p) {
+/** vezes: quantas conferências (a cada 5 s). Voltando do Mercado Pago, até 1 min e meio; no "Já paguei, conferir", 3 (uns 10 s). */
+async function acompanhar(p, vezes = 18) {
   if (p.pedido_id) { caixaPagamento(`<div class="rv-aviso"><b>Pagamento aprovado.</b> O pedido já foi enviado.</div><div class="act"><button type="button" class="btn pri" id="pgVer">Ver meus pedidos</button></div>`); $('pgVer').onclick = () => { fecharModal('mChk'); ctx.ir(`/pedidos/${p.pedido_id}`); }; return; }
   if (p.status === 'cancelado' || p.status === 'estornado') {
     caixaPagamento(`<div class="rv-aviso bad"><b>O pagamento não foi concluído.</b> Nenhum pedido foi enviado. Você pode tentar de novo pelo carrinho ou escolher Pagar na entrega.</div><div class="act"><button type="button" class="btn pri" id="pgF">Fechar</button></div>`);
     $('pgF').onclick = () => fecharModal('mChk'); return;
   }
-  caixaPagamento('<div class="rv-aviso">Conferindo o seu pagamento com o Mercado Pago…</div>');
-  // Pix e cartão costumam confirmar em segundos: confere por até 1 minuto e meio.
-  for (let i = 0; i < 18; i++) {
+  caixaPagamento(`<div class="rv-aviso" id="pgConf">Conferindo o seu pagamento com o Mercado Pago…</div>
+    <div class="act"><button type="button" class="btn sec" id="pgParar">Fechar</button></div>`);
+  let parar = false;
+  $('pgParar').onclick = () => { parar = true; fecharModal('mChk'); };
+  for (let i = 0; i < vezes && !parar; i++) {
+    if (i && $('pgConf')) $('pgConf').textContent = `Conferindo o seu pagamento com o Mercado Pago… (${i + 1}ª consulta)`;
     let atual;
     try { atual = (await situacaoPagamentos(sessao.token, p.id))[0]; } catch { atual = null; }
     if (!$('chkBox')?.isConnected || !sessao.ativa) return;
     if (atual?.status === 'pago' && !atual.pedido_id && atual.corpo) { concluirPago(atual); return; }
     if (atual && atual.status !== 'aguardando') { acompanhar(atual); return; }
     if (atual) p = atual;
-    await esperar(5000);
+    if (i < vezes - 1) await esperar(5000);
   }
-  caixaPagamento(`<div class="rv-aviso"><b>Ainda não recebemos a confirmação do pagamento.</b> Se você pagou com Pix, pode levar alguns instantes. Assim que for aprovado, o pedido é enviado: se fechar o portal, ele é enviado na próxima vez que você entrar.</div>
-    <div class="hint">O pagamento fica em Meus pedidos, como Aguardando pagamento, até o link vencer.</div>
-    <div class="act">${p.checkout_url ? '<button type="button" class="btn sec" id="pgAbrir">Abrir o pagamento</button>' : ''}<button type="button" class="btn pri" id="pgDeNovo">Conferir de novo</button></div>`);
-  $('pgDeNovo').onclick = () => acompanhar(p);
+  if (parar || !$('chkBox')?.isConnected) return;
+  caixaPagamento(`<div class="rv-aviso"><b>Ainda não recebemos o pagamento.</b> Se você já pagou, pode levar alguns instantes: assim que for aprovado, o pedido é enviado, mesmo se você fechar o portal (ele segue na próxima vez que você entrar).</div>
+    <div class="hint">O pagamento fica em Meus pedidos, como Aguardando pagamento, até vencer${p.expira_em ? `, às ${esc(horaCurta(p.expira_em))}` : ''}.</div>
+    <div class="act">${p.pix?.qr_code ? '<button type="button" class="btn sec" id="pgPix">Ver o Pix</button>' : p.checkout_url ? '<button type="button" class="btn sec" id="pgAbrir">Abrir o pagamento</button>' : ''}<button type="button" class="btn pri" id="pgDeNovo">Conferir de novo</button></div>`);
+  $('pgDeNovo').onclick = () => acompanhar(p, 3);
+  if ($('pgPix')) $('pgPix').onclick = () => mostrarPix(p);
   if ($('pgAbrir')) $('pgAbrir').onclick = () => { if (abrirEmAbaNova(p.checkout_url)) esperarOutraAba(p); };
 }
 
