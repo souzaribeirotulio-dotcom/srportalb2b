@@ -494,6 +494,17 @@ class Sim:
             return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps({
                 'sessao': {'access_token': at, 'refresh_token': 'r' + uuid.uuid4().hex}, 'api_expira_em': '2099-01-01T00:00:00.000Z',
                 'api_inatividade_minutos': self.loja['sessao_minutos'], 'api_vinculo_expira_em': iso(exp)}))
+        if p == '/functions/v1/promocoes-g360':
+            corpo = json.loads(req.post_data or '{}')
+            self.chamadas.append(('PROMOCOES', dict(req.headers), {k: v for k, v in corpo.items() if k != 'token'}))
+            if self.cenario.get('promocoes') == 'fora': return route.fulfill(status=503, headers=cab, content_type='application/json', body=json.dumps({'mensagem': 'Promoções indisponíveis no momento.'}))
+            doc = self.tokens.get(corpo.get('token'))
+            if not doc: return route.fulfill(status=401, headers=cab, content_type='application/json', body=json.dumps({'mensagem': 'Sessão inválida. Entre novamente.'}))
+            cod = self.compradores[doc]['codigo']  # o cliente é sempre o do token, nunca o do corpo
+            itens = [{'promocao': r.get('id', 812), 'nome': r.get('nome', 'Promoção Fictícia'), 'fim': r.get('fim', {'data': '2026-12-31', 'hora': None}), 'produto': pid, 'unidade_id': None}
+                     for pid, r in self.promos.items() if r.get('clientes') is None or cod in r['clientes']]
+            itens += self.cenario.get('promocoes_extras', [])
+            return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps({'dados': {'itens': itens}}))
         if p == '/functions/v1/margens-g360':
             # Margens automáticas: guarda só produtos com estoque positivo; "rodar" confere tudo de uma vez.
             corpo = json.loads(req.post_data or '{}')

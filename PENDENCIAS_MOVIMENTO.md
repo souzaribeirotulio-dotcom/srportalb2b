@@ -255,3 +255,9 @@ Pedido: uma operação do operador para revisar e gravar o pedido de um cliente 
 - O portal manda em cada item só o que o contrato prevê em `ItemEntrada`: `produto_id`, `quantidade` e `unidade` (null = unidade base). Não existe campo de volume no contrato.
 - No G360, a aba Produtos do pedido mostra Volume 1,00 em todos os itens, qualquer que seja o produto ou a quantidade.
 - Pergunta: quem preenche o Volume nos pedidos que entram pela API, e com qual regra? Deveria vir do cadastro do produto ou da embalagem escolhida? Se o portal tiver de informar algo, qual campo do contrato usar?
+
+## Aba Ofertas: chave da API das integrações (07/12/2026)
+
+- A aba Ofertas do portal está pronta e usa a rota `GET integracoes/v1/empresas/{empresa}/promocoes` (contrato `openapi-integracoes-promocoes.yaml`), sempre pela função `promocoes-g360` do Supabase, com o `cliente` tirado do `GET me` do comprador logado.
+- Falta, para homologação e produção: a URL da API das integrações, o código da empresa e uma credencial com `produtos:ler` e `precos:ler`. A Souza Ribeiro cadastra direto nos segredos da função (`G360_INTEGRACOES_URL`, `G360_EMPRESA`, `G360_INTEGRACOES_CHAVE`), não por e-mail nem chat.
+- Continuam valendo as perguntas 2 a 5 de "Promoções do G360 no portal B2B (23/11)": o `produto` e o `unidade_id` da rota são os mesmos `id` e `unidades[].id` do catálogo B2B? O `cliente` é o mesmo `comprador.codigo`? A rota aceita chamadas do servidor (sem Origin) e tem limite próprio por minuto?

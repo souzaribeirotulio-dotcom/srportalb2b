@@ -69,6 +69,7 @@ const LOJA = [
   [/^\/comprar-de-novo$/, 'lista', true],
   [/^\/pedidos$/, 'ped', true],
   [/^\/clips$/, 'clips', false],
+  [/^\/ofertas$/, 'cat', false, { ofertas: true }],
   [/^\/pedidos\/(\d{1,10})$/, 'ped', true],
   // Departamento › seção do catálogo (ex.: /limpeza/sacos-de-lixo). Endereço que não for da árvore volta ao início.
   [/^\/[a-z0-9-]{1,60}(?:\/[a-z0-9-]{1,60})?$/, 'cat', false, { arvore: true }],

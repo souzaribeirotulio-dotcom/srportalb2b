@@ -13,6 +13,7 @@ import { carregarExibicao, categorias as categoriasPortal, codigosDaCategoria, c
 
 import { buscarLocal, temEstoque, variacoes, corrigirBusca, nomeBate, variacoesMedida } from '../catalogo/busca.js';
 import { listarProdutos, buscarProdutos, listarMarcas, produtosPorIds } from '../api/g360.js';
+import { listarPromocoes } from '../api/promocoes.js';
 import { sessao, entrar, sair, trocarSenha, vinculoEmAndamento } from '../estado/sessao.js';
 import { iniciarCarrinhoNuvem, sincronizarCarrinho } from '../estado/carrinho-nuvem.js';
 import { adicionar, linhasCarrinho, alterarQuantidade, remover, aoMudarCarrinho, quantidadeLinhas, linhasSemPrecoAtual, atualizarLinha, avisoOferta } from '../estado/carrinho.js';
@@ -64,6 +65,10 @@ function montar() {
   // O que ainda não está ligado à API fica escondido (volta na fase dos recursos do portal antigo).
   $('ord').addEventListener('change', () => { filtros.pagina = 1; desenharCatalogo(); });
 
+  // Aba Ofertas: o botão só aparece com VITE_OFERTAS_LIGADA=1 (depois dos segredos da API das integrações).
+  // O endereço /ofertas funciona sempre, para a equipe testar antes.
+  document.body.classList.toggle('com-ofertas', import.meta.env.VITE_OFERTAS_LIGADA === '1');
+  if (import.meta.env.VITE_OFERTAS_LIGADA !== '1') document.querySelectorAll('.hb[data-v="ofe"],.tabbar [data-v="ofe"]').forEach((b) => { b.style.display = 'none'; });
   document.querySelectorAll('.hb[data-v],.tabbar [data-v]').forEach((b) => b.addEventListener('click', () => {
     const v = b.dataset.v;
     if (v === 'cat') ctx.ir('/catalogo');
@@ -71,6 +76,7 @@ function montar() {
     else if (v === 'ped') exigirLogin(() => ctx.ir('/pedidos'));
     else if (v === 'adm') ctx.ir('/painel');
     else if (v === 'clips') ctx.ir('/clips');
+    else if (v === 'ofe') ctx.ir('/ofertas');
   }));
   // Logo no topo: volta para a página inicial do catálogo (sem departamento, busca nem filtro), de qualquer tela.
   document.querySelector('header .logo')?.addEventListener('click', (e) => {
@@ -182,7 +188,7 @@ function desenharTopo() {
   if (c) { $('sair').onclick = () => sair(); $('uName').onclick = abrirConta; } else $('entrar').onclick = () => abrirLogin();
   $('tbContaT').textContent = c ? (c.fantasia || c.nome || 'Conta').split(' ')[0] : 'Entrar';
   $('cartN').textContent = quantidadeLinhas() || '';
-  document.querySelectorAll('.hb[data-v],.tabbar [data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === ctx.rota));
+  document.querySelectorAll('.hb[data-v],.tabbar [data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === (modoOfertas && ctx.rota === 'cat' ? 'ofe' : ctx.rota)));
   const avisos = [];
   if (c && !sessao.supabaseOk && !vinculoEmAndamento()) avisos.push('<div class="rv-aviso">Os Produtos recorrentes estão indisponíveis no momento. O resto do portal funciona normalmente.</div>');
   if (!c && sessao.falhaRestaurar) avisos.push('<div class="rv-aviso bad"><b>Não conseguimos confirmar o seu login agora.</b> O servidor demorou a responder; você continua conectado. <button type="button" class="link-aviso" id="avRestaurar">Tentar de novo</button></div>');
@@ -201,6 +207,8 @@ export function prepararCasca(contexto) {
 /** Mostra a tela pedida no layout original. rota: cat | lista | ped. */
 export function mostrarLoja(contexto, rota, params = [], estado = {}) {
   ctx = { ...contexto, rota };
+  modoOfertas = rota === 'cat' && !!estado.ofertas;
+  document.body.classList.toggle('ofertasmode', modoOfertas);
   pintarChamadaCadastro();
   montar();
   liberarFotosDaTela();
@@ -208,7 +216,7 @@ export function mostrarLoja(contexto, rota, params = [], estado = {}) {
   document.body.classList.toggle('clipsmode', rota === 'clips');
   if (rota !== 'clips') pausarClips();
   if (rota !== 'cat') pausarBanners();
-  document.querySelector('header nav').style.display = rota === 'cat' ? '' : 'none';
+  document.querySelector('header nav').style.display = rota === 'cat' && !modoOfertas ? '' : 'none';
   if (rota !== 'cat') document.body.classList.remove('com-dep');
   desenharTopo();
   if (sessao.ativa) prepararLimiteOferta().then(() => { if ($('drawer')?.classList.contains('open')) desenharCarrinho(); }).catch(() => {});
@@ -320,6 +328,7 @@ async function lerEndereco() {
 }
 async function lerCaminho() {
   const c = location.pathname.replace(/\/+$/, '') || '/';
+  if (c === '/ofertas') return;
   if (c === '/' || c === '/catalogo' || c === '/carrinho' || c === '/minha-conta') {
     if (c === '/' || c === '/catalogo') { filtros.grupo = ''; filtros.secao = ''; }
     tituloDaPagina(); return;
@@ -844,7 +853,73 @@ async function abrirDestinoBanner(b) {
   else if (b.destino_tipo === 'cadastro') abrirCadastro(ctxCadastro());
 }
 
+/* ---------------- aba Ofertas (07/12/2026) ----------------
+   A função promocoes-g360 diz quais produtos estão em promoção para este comprador; o preço vem do catálogo
+   pelo filtro ids (todas as páginas). Só entra o produto que voltar com o bloco promocao (no produto ou na
+   embalagem da promoção). O portal não calcula nem guarda preço de oferta. */
+let modoOfertas = false;
+async function desenharOfertas() {
+  const grid = $('grid'); const pag = $('g360Pag');
+  pag.innerHTML = '';
+  const meu = ++buscaN;
+  grid.classList.remove('buscando');
+  $('cnt').innerHTML = '<span class="of-tit">Ofertas</span>';
+  if (!sessao.ativa) {
+    produtosDaTela = new Map();
+    grid.innerHTML = '<div class="empty">As ofertas são do seu cadastro: cada cliente vê as dele.<br><button type="button" class="btn pri" id="ofEntrar" style="margin-top:14px">Entre para ver as ofertas</button></div>';
+    $('ofEntrar').onclick = () => abrirLogin();
+    return;
+  }
+  grid.innerHTML = '<div class="empty">Carregando ofertas…</div>';
+  try {
+    const itens = await listarPromocoes(sessao.token);
+    if (meu !== buscaN) return;
+    const ids = [...new Set(itens.map((i) => i.produto))];
+    await carregarExibicao();
+    const achados = ids.length ? await produtosPorIds(sessao.token, ids) : new Map();
+    if (meu !== buscaN) return;
+    const porId = new Map([...achados.values()].map((p) => [Number(p.id), p]));
+    const dados = []; const unidadeDaOferta = new Map(); const termino = new Map();
+    for (const id of ids) {
+      const p = porId.get(id);
+      if (!p || oculto(p)) continue;
+      const seus = itens.filter((i) => i.produto === id);
+      const naBase = seus.some((i) => i.unidade_id == null) && p.promocao;
+      const naEmb = seus.find((i) => i.unidade_id != null && (p.unidades || []).some((u) => u.id === i.unidade_id && u.promocao));
+      if (!naBase && !naEmb) continue;
+      if (!naBase) unidadeDaOferta.set(id, naEmb.unidade_id);
+      const fim = (naBase ? seus.find((i) => i.unidade_id == null) : naEmb)?.fim;
+      if (fim?.data) termino.set(id, fim);
+      dados.push(p);
+    }
+    dados.sort((a, b) => String(termino.get(Number(a.id))?.data || '9').localeCompare(String(termino.get(Number(b.id))?.data || '9')));
+    produtosDaTela = new Map(dados.map((p) => [Number(p.id), p]));
+    $('cnt').innerHTML = `<span class="of-tit">Ofertas</span>${dados.length ? ` · ${dados.length} ${dados.length === 1 ? 'produto' : 'produtos'} com preço especial para você` : ''}`;
+    const lista = idsCarregados();
+    grid.innerHTML = dados.length
+      ? dados.map((p) => htmlCartao(p, { naLista: lista ? lista.has(Number(p.id)) : null })).join('')
+      : '<div class="empty">Nenhuma oferta para você no momento. Volte em breve: as ofertas mudam toda semana.<br><button type="button" class="tool" id="ofCat" style="margin-top:12px">Ver o catálogo</button></div>';
+    $('ofCat')?.addEventListener('click', () => ctx.ir('/catalogo'));
+    for (const p of dados) {
+      const card = grid.querySelector(`.card[data-id="${Number(p.id)}"]`); if (!card) continue;
+      const un = unidadeDaOferta.get(Number(p.id));
+      if (un) {
+        card.dataset.un = un;
+        card.querySelectorAll('.unsel button').forEach((b) => b.classList.toggle('on', b.dataset.un === un));
+        const pr = card.querySelector('.price'); if (pr) pr.innerHTML = htmlPreco(unidadeEscolhida(p, un), true, p);
+      }
+    }
+    ligarFotos(grid);
+  } catch (e) {
+    if (meu !== buscaN) return;
+    produtosDaTela = new Map();
+    grid.innerHTML = '<div class="empty">Promoções indisponíveis no momento. O resto do portal funciona normalmente.<br><button type="button" class="tool" id="ofDeNovo" style="margin-top:12px">Tentar de novo</button></div>';
+    $('ofDeNovo').onclick = () => desenharOfertas();
+  }
+}
+
 export async function desenharCatalogo() {
+  if (modoOfertas) { await desenharOfertas(); return; }
   gravarBuscaNoEndereco();
   atualizarBanners();
   atualizarCarrinhoGuardado();

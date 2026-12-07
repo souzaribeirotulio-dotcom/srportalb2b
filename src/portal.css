@@ -1206,3 +1206,12 @@ body:has(.mod.open) #souzinha-widget:not(.sz-open) { display: none !important; }
 
 .rv-aviso.rv-previsao{border-color:rgba(180,230,80,.45);background:rgba(180,230,80,.08)}
 #pRel[hidden] { display: none !important; }
+
+/* Aba Ofertas (07/12/2026): título no lugar da contagem (o término vem no bloco da promoção); sem banner, saudação e filtros. */
+body.ofertasmode .bnr, body.ofertasmode .hero, body.ofertasmode #depCab, body.ofertasmode #depLado, body.ofertasmode .bar select { display: none !important; }
+.of-tit { font-size: 22px; font-weight: 800; color: var(--tx); letter-spacing: -.4px; margin-right: 4px; }
+/* Com a aba Ofertas, o topo do computador ficou apertado: no computador as abas ficam sem ícone e a busca mantém espaço. */
+@media (min-width: 901px) {
+  body.com-ofertas .hnav .hb:not(.cart) .ic { display: none; }
+  body.com-ofertas .hnav .hb:not(.cart) { padding-left: 10px; padding-right: 10px; }
+}
