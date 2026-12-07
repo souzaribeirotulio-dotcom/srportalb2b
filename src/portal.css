@@ -1211,7 +1211,10 @@ body:has(.mod.open) #souzinha-widget:not(.sz-open) { display: none !important; }
 body.ofertasmode .bnr, body.ofertasmode .hero, body.ofertasmode #depCab, body.ofertasmode #depLado, body.ofertasmode .bar select { display: none !important; }
 .of-tit { font-size: 22px; font-weight: 800; color: var(--tx); letter-spacing: -.4px; margin-right: 4px; }
 /* Botão Ofertas ao lado de Departamentos (07/12/2026). */
-.cats .chip.ofe { flex: none; height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(255, 138, 61, .55); background: rgba(255, 138, 61, .1); color: #ffb37a; font-weight: 800; font-size: 13.5px; }
-.cats .chip.ofe span { display: inline; }
-.cats .chip.ofe:hover, .cats .chip.ofe.on { background: rgba(255, 138, 61, .2); color: #ffd0ad; border-color: #ff8a3d; }
+.cats .chip.ofe { flex: none; height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid #ff8a3d; background: rgba(255, 138, 61, .16); color: #ffc49a; font-weight: 800; font-size: 12.5px; }
+/* Mesma medida do Departamentos: no celular os dois dividem a linha meio a meio. */
+@media (max-width: 640px) { .cats:has(.chip.ofe) .chip.deps, .cats .chip.ofe { flex: 1 1 0; justify-content: center; } }
+.cats .chip.ofe span { display: inline; margin: 0 4px 0 0; font-size: 13px; }
+.cats .chip.ofe:hover, .cats .chip.ofe.on { background: rgba(255, 138, 61, .28); color: #ffe0c7; }
 @media (max-width: 640px) { .cats:has(.chip.ofe) .cats-dica { display: none; } }
+.cats:has(.chip.ofe) .chip.deps, .cats .chip.ofe { min-width: 156px; display: inline-flex; align-items: center; justify-content: center; }
