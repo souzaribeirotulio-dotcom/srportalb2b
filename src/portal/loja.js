@@ -65,10 +65,6 @@ function montar() {
   // O que ainda não está ligado à API fica escondido (volta na fase dos recursos do portal antigo).
   $('ord').addEventListener('change', () => { filtros.pagina = 1; desenharCatalogo(); });
 
-  // Aba Ofertas: o botão só aparece com VITE_OFERTAS_LIGADA=1 (depois dos segredos da API das integrações).
-  // O endereço /ofertas funciona sempre, para a equipe testar antes.
-  document.body.classList.toggle('com-ofertas', import.meta.env.VITE_OFERTAS_LIGADA === '1');
-  if (import.meta.env.VITE_OFERTAS_LIGADA !== '1') document.querySelectorAll('.hb[data-v="ofe"],.tabbar [data-v="ofe"]').forEach((b) => { b.style.display = 'none'; });
   document.querySelectorAll('.hb[data-v],.tabbar [data-v]').forEach((b) => b.addEventListener('click', () => {
     const v = b.dataset.v;
     if (v === 'cat') ctx.ir('/catalogo');
@@ -76,7 +72,6 @@ function montar() {
     else if (v === 'ped') exigirLogin(() => ctx.ir('/pedidos'));
     else if (v === 'adm') ctx.ir('/painel');
     else if (v === 'clips') ctx.ir('/clips');
-    else if (v === 'ofe') ctx.ir('/ofertas');
   }));
   // Logo no topo: volta para a página inicial do catálogo (sem departamento, busca nem filtro), de qualquer tela.
   document.querySelector('header .logo')?.addEventListener('click', (e) => {
@@ -146,7 +141,7 @@ function montar() {
   });
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (q.value.trim() === filtros.q && ctx.rota === 'cat') return; filtros.q = q.value.trim(); filtros.pagina = 1; if (ctx.rota === 'cat') desenharCatalogo(); else ctx.ir('/catalogo'); } });
   $('marca').addEventListener('change', () => { filtros.marca = $('marca').value; filtros.pagina = 1; desenharCatalogo(); });
-  $('cats').addEventListener('click', (e) => { if (e.target.closest('[data-deps]')) abrirDepartamentos(); });
+  $('cats').addEventListener('click', (e) => { if (e.target.closest('[data-deps]')) abrirDepartamentos(); else if (e.target.closest('[data-ofe]')) ctx.ir('/ofertas'); });
 
   $('grid').addEventListener('click', cliqueCartao);
   ligarDetalhe();
@@ -188,7 +183,7 @@ function desenharTopo() {
   if (c) { $('sair').onclick = () => sair(); $('uName').onclick = abrirConta; } else $('entrar').onclick = () => abrirLogin();
   $('tbContaT').textContent = c ? (c.fantasia || c.nome || 'Conta').split(' ')[0] : 'Entrar';
   $('cartN').textContent = quantidadeLinhas() || '';
-  document.querySelectorAll('.hb[data-v],.tabbar [data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === (modoOfertas && ctx.rota === 'cat' ? 'ofe' : ctx.rota)));
+  document.querySelectorAll('.hb[data-v],.tabbar [data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === ctx.rota));
   const avisos = [];
   if (c && !sessao.supabaseOk && !vinculoEmAndamento()) avisos.push('<div class="rv-aviso">Os Produtos recorrentes estão indisponíveis no momento. O resto do portal funciona normalmente.</div>');
   if (!c && sessao.falhaRestaurar) avisos.push('<div class="rv-aviso bad"><b>Não conseguimos confirmar o seu login agora.</b> O servidor demorou a responder; você continua conectado. <button type="button" class="link-aviso" id="avRestaurar">Tentar de novo</button></div>');
@@ -209,6 +204,7 @@ export function mostrarLoja(contexto, rota, params = [], estado = {}) {
   ctx = { ...contexto, rota };
   modoOfertas = rota === 'cat' && !!estado.ofertas;
   document.body.classList.toggle('ofertasmode', modoOfertas);
+  if (modoOfertas) { filtros.q = ''; filtros.grupo = ''; filtros.secao = ''; filtros.pagina = 1; const q = $('q'); if (q) q.value = ''; }
   pintarChamadaCadastro();
   montar();
   liberarFotosDaTela();
@@ -216,7 +212,7 @@ export function mostrarLoja(contexto, rota, params = [], estado = {}) {
   document.body.classList.toggle('clipsmode', rota === 'clips');
   if (rota !== 'clips') pausarClips();
   if (rota !== 'cat') pausarBanners();
-  document.querySelector('header nav').style.display = rota === 'cat' && !modoOfertas ? '' : 'none';
+  document.querySelector('header nav').style.display = rota === 'cat' ? '' : 'none';
   if (rota !== 'cat') document.body.classList.remove('com-dep');
   desenharTopo();
   if (sessao.ativa) prepararLimiteOferta().then(() => { if ($('drawer')?.classList.contains('open')) desenharCarrinho(); }).catch(() => {});
@@ -292,7 +288,8 @@ function pintarChamadaCadastro() {
 function desenharChips() {
   pintarChamadaCadastro();
   const el = $('cats');
-  el.innerHTML = BOTAO_DEPS + '<span class="cats-dica">Encontre por departamento ou busque acima</span>';
+  el.innerHTML = BOTAO_DEPS + (OFERTAS_LIGADA ? `<button type="button" class="chip ofe${modoOfertas ? ' on' : ''}" data-ofe${modoOfertas ? ' aria-current="page"' : ''}><span aria-hidden="true">🔥</span> Ofertas</button>` : '')
+    + '<span class="cats-dica">Encontre por departamento ou busque acima</span>';
   desenharDepartamento();
   if (!sessao.ativa) {
     marcasPublicas().then((ms) => {
@@ -342,6 +339,7 @@ async function lerCaminho() {
 }
 /** Grava o departamento/seção escolhido no endereço (dá para compartilhar o link e usar o Voltar do navegador). */
 function marcarEndereco() {
+  sairDeOfertas();
   const destino = enderecoDoFiltro(filtros) || '/';
   if ((location.pathname.replace(/\/+$/, '') || '/') !== destino) history.pushState(null, '', destino);
   tituloDaPagina();
@@ -858,6 +856,17 @@ async function abrirDestinoBanner(b) {
    pelo filtro ids (todas as páginas). Só entra o produto que voltar com o bloco promocao (no produto ou na
    embalagem da promoção). O portal não calcula nem guarda preço de oferta. */
 let modoOfertas = false;
+/* Botão "Ofertas" ao lado de Departamentos: aparece com VITE_OFERTAS_LIGADA=1 (depois dos segredos da API das
+   integrações). O endereço /ofertas funciona sempre, para a equipe testar antes de ligar. */
+const OFERTAS_LIGADA = import.meta.env.VITE_OFERTAS_LIGADA === '1';
+/** Escolheu departamento ou buscou estando em Ofertas: volta ao catálogo normal. */
+function sairDeOfertas() {
+  if (!modoOfertas) return;
+  modoOfertas = false;
+  document.body.classList.remove('ofertasmode');
+  $('cats')?.querySelector('[data-ofe]')?.classList.remove('on');
+  if ((location.pathname.replace(/\/+$/, '') || '/') === '/ofertas') history.replaceState(null, '', '/catalogo');
+}
 async function desenharOfertas() {
   const grid = $('grid'); const pag = $('g360Pag');
   pag.innerHTML = '';
@@ -919,6 +928,7 @@ async function desenharOfertas() {
 }
 
 export async function desenharCatalogo() {
+  if (modoOfertas && filtros.q) sairDeOfertas();
   if (modoOfertas) { await desenharOfertas(); return; }
   gravarBuscaNoEndereco();
   atualizarBanners();

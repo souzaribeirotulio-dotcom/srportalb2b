@@ -36,9 +36,9 @@ with sync_playwright() as pw:
         antes = sum(1 for c in sim.chamadas if c[0] == 'PROMOCOES')
         pg.goto(BASE + '/ofertas'); pg.wait_for_selector('#ofEntrar')
         checar(sum(1 for c in sim.chamadas if c[0] == 'PROMOCOES') == antes, 'visitante chamou a função de promoções')
-        checar(pg.locator('.hb[data-v="ofe"].on, .tabbar [data-v="ofe"].on').count() >= 1, 'aba Ofertas não ficou marcada')
+        checar(pg.locator('#cats [data-ofe].on').count() == 1, 'botão Ofertas não ficou marcado')
         entrar(pg, U1)
-        pg.locator('.hb[data-v="ofe"]:visible, .tabbar [data-v="ofe"]:visible').first.click()
+        pg.locator('#cats [data-ofe]').click()
         pg.wait_for_function("location.pathname === '/ofertas' && !/Carregando/.test(document.getElementById('grid').innerText)")
         pg.wait_for_selector('#grid .card[data-id="106"]')
         vistos = ids(pg)
@@ -55,7 +55,13 @@ with sync_playwright() as pw:
         checar(chamadas and all(c[2] == {} for c in chamadas), f'corpo da função com algo além do token: {chamadas[-1:]}')
         checar(chamadas and set(k.lower() for k in chamadas[-1][1]) & {'authorization', 'x-chave-sistema'} == set(), 'cabeçalho a mais na chamada da função')
         checar(pg.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), f'rolagem horizontal em {largura}px')
+        # Buscar estando em Ofertas: volta ao catálogo com a busca.
+        pg.fill('#q', 'Fictício 112'); pg.press('#q', 'Enter'); pg.wait_for_timeout(1500)
+        checar(not pg.evaluate("document.body.classList.contains('ofertasmode')") and pg.evaluate('location.pathname') != '/ofertas', 'busca ficou presa na aba Ofertas')
+        checar(112 in ids(pg), f'busca não trouxe o produto: {ids(pg)}')
         # Voltar ao catálogo: banner/hero voltam.
+        pg.locator('#cats [data-ofe]').click(); pg.wait_for_selector('#grid .card[data-id="106"]')
+        checar(txt(pg, '#q') == '' and pg.input_value('#q') == '', 'busca antiga ficou no campo ao abrir Ofertas')
         pg.locator('.hb[data-v="cat"]:visible, .tabbar [data-v="cat"]:visible').first.click(); pg.wait_for_selector('#grid .card'); pg.wait_for_timeout(500)
         checar(not pg.evaluate("document.body.classList.contains('ofertasmode')"), 'ficou no modo Ofertas depois de ir ao catálogo')
         checar(not erros, f'erros na página: {erros[:2]}')
@@ -68,7 +74,7 @@ with sync_playwright() as pw:
     sim.cenario['promocoes'] = 'fora'
     pg.reload(); pg.wait_for_selector('#ofDeNovo')
     checar('Promoções indisponíveis no momento' in txt(pg, '#grid'), f'mensagem de indisponível: {txt(pg, "#grid")}')
-    pg.locator('.hb[data-v="cat"]').click(); pg.wait_for_selector('#grid .card')
+    pg.locator('.hb[data-v="cat"]').click(); pg.wait_for_selector('#grid .card'); pg.wait_for_timeout(500)
     checar(pg.locator('#grid .card').count() > 0, 'catálogo não abriu com a função fora')
     ctx.close(); br.close()
 
