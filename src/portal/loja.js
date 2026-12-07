@@ -867,6 +867,44 @@ function sairDeOfertas() {
   $('cats')?.querySelector('[data-ofe]')?.classList.remove('on');
   if ((location.pathname.replace(/\/+$/, '') || '/') === '/ofertas') history.replaceState(null, '', '/catalogo');
 }
+/** Produtos com o bloco promocao (no produto ou numa embalagem), sem os escondidos e sem kits. */
+function emOferta(p) { return Number(p?.id) > 0 && !oculto(p) && (p.promocao || (p.unidades || []).some((u) => u.promocao)); }
+function unidadeComOferta(p) { return p.promocao ? null : ((p.unidades || []).find((u) => u.promocao)?.id ?? null); }
+function fimDaOferta(p) { return p.promocao?.fim || (p.unidades || []).find((u) => u.promocao)?.promocao?.fim || null; }
+
+/* Varredura do catálogo (reserva enquanto a função promocoes-g360 não responde): percorre GET produtos do
+   comprador em blocos de 50, 4 páginas por vez, e fica com os que vierem com o bloco promocao.
+   Guarda 10 minutos só a lista de ids (nunca preço), nesta aba e para este comprador. */
+const LOJA_OF = String(import.meta.env.VITE_G360_LOJA || '').trim();
+const MAX_PAGINAS_OFERTAS = 80;
+function chaveOfertas() { return `g360:${LOJA_OF}:ofertas:${Number(sessao.comprador?.codigo) || 0}`; }
+async function varrerCatalogo(meu, aoAchar) {
+  try {
+    const g = JSON.parse(sessionStorage.getItem(chaveOfertas()) || 'null');
+    if (g && Date.now() - g.t < 600_000 && Array.isArray(g.ids)) {
+      const achados = g.ids.length ? await produtosPorIds(sessao.token, g.ids) : new Map();
+      return [...achados.values()].filter(emOferta);
+    }
+  } catch { /* sem cópia: varre */ }
+  const achados = new Map();
+  const pagina = async (n) => {
+    const r = await listarProdutos(sessao.token, { pagina: n, limite: 50, segundoPlano: true });
+    for (const p of r.dados || []) if (emOferta(p)) achados.set(Number(p.id), p);
+    return r;
+  };
+  const r1 = await pagina(1);
+  const paginas = Math.min(MAX_PAGINAS_OFERTAS, Math.max(1, Math.ceil((r1.paginacao?.total || 0) / 50)));
+  aoAchar([...achados.values()], 1, paginas);
+  for (let n = 2; n <= paginas; n += 4) {
+    if (meu !== buscaN) return null;
+    const lote = []; for (let k = n; k < n + 4 && k <= paginas; k += 1) lote.push(pagina(k));
+    await Promise.all(lote);
+    aoAchar([...achados.values()], Math.min(paginas, n + 3), paginas);
+  }
+  try { sessionStorage.setItem(chaveOfertas(), JSON.stringify({ t: Date.now(), ids: [...achados.keys()] })); } catch { /* sem espaço */ }
+  return [...achados.values()];
+}
+
 async function desenharOfertas() {
   const grid = $('grid'); const pag = $('g360Pag');
   pag.innerHTML = '';
@@ -880,15 +918,42 @@ async function desenharOfertas() {
     return;
   }
   grid.innerHTML = '<div class="empty">Carregando ofertas…</div>';
+  const unidadeDaOferta = new Map(); const termino = new Map();
+  const pintar = (lista, procurando = '') => {
+    if (meu !== buscaN) return;
+    const dados = [...lista].sort((a, b) => String(termino.get(Number(a.id))?.data || '9').localeCompare(String(termino.get(Number(b.id))?.data || '9')));
+    produtosDaTela = new Map(dados.map((p) => [Number(p.id), p]));
+    $('cnt').innerHTML = `<span class="of-tit">Ofertas</span>${dados.length ? ` · ${dados.length} ${dados.length === 1 ? 'produto' : 'produtos'} com preço especial para você` : ''}${procurando ? ` · <span class="of-proc">${esc(procurando)}</span>` : ''}`;
+    if (!dados.length && procurando) { grid.innerHTML = `<div class="empty">Procurando as suas ofertas no catálogo… ${esc(procurando)}</div>`; return; }
+    const lista2 = idsCarregados();
+    // Cartões já na tela continuam (quantidade digitada não se perde); só entram os novos.
+    const naTela = new Set([...grid.querySelectorAll('.card')].map((c) => Number(c.dataset.id)));
+    const mesmos = dados.length > 0 && dados.length === naTela.size && dados.every((p) => naTela.has(Number(p.id)));
+    if (!mesmos) {
+      grid.innerHTML = dados.length
+        ? dados.map((p) => htmlCartao(p, { naLista: lista2 ? lista2.has(Number(p.id)) : null })).join('')
+        : '<div class="empty">Nenhuma oferta para você no momento. Volte em breve: as ofertas mudam toda semana.<br><button type="button" class="tool" id="ofCat" style="margin-top:12px">Ver o catálogo</button></div>';
+      $('ofCat')?.addEventListener('click', () => ctx.ir('/catalogo'));
+      for (const p of dados) {
+        const un = unidadeDaOferta.get(Number(p.id)); if (!un) continue;
+        const card = grid.querySelector(`.card[data-id="${Number(p.id)}"]`); if (!card) continue;
+        card.dataset.un = un;
+        card.querySelectorAll('.unsel button').forEach((b) => b.classList.toggle('on', b.dataset.un === un));
+        const pr = card.querySelector('.price'); if (pr) pr.innerHTML = htmlPreco(unidadeEscolhida(p, un), true, p);
+      }
+      ligarFotos(grid);
+    }
+  };
+  await carregarExibicao().catch(() => {});
+  // 1º caminho: a lista da Movimento (função promocoes-g360).
   try {
     const itens = await listarPromocoes(sessao.token);
     if (meu !== buscaN) return;
     const ids = [...new Set(itens.map((i) => i.produto))];
-    await carregarExibicao();
     const achados = ids.length ? await produtosPorIds(sessao.token, ids) : new Map();
     if (meu !== buscaN) return;
     const porId = new Map([...achados.values()].map((p) => [Number(p.id), p]));
-    const dados = []; const unidadeDaOferta = new Map(); const termino = new Map();
+    const dados = [];
     for (const id of ids) {
       const p = porId.get(id);
       if (!p || oculto(p)) continue;
@@ -901,29 +966,20 @@ async function desenharOfertas() {
       if (fim?.data) termino.set(id, fim);
       dados.push(p);
     }
-    dados.sort((a, b) => String(termino.get(Number(a.id))?.data || '9').localeCompare(String(termino.get(Number(b.id))?.data || '9')));
-    produtosDaTela = new Map(dados.map((p) => [Number(p.id), p]));
-    $('cnt').innerHTML = `<span class="of-tit">Ofertas</span>${dados.length ? ` · ${dados.length} ${dados.length === 1 ? 'produto' : 'produtos'} com preço especial para você` : ''}`;
-    const lista = idsCarregados();
-    grid.innerHTML = dados.length
-      ? dados.map((p) => htmlCartao(p, { naLista: lista ? lista.has(Number(p.id)) : null })).join('')
-      : '<div class="empty">Nenhuma oferta para você no momento. Volte em breve: as ofertas mudam toda semana.<br><button type="button" class="tool" id="ofCat" style="margin-top:12px">Ver o catálogo</button></div>';
-    $('ofCat')?.addEventListener('click', () => ctx.ir('/catalogo'));
-    for (const p of dados) {
-      const card = grid.querySelector(`.card[data-id="${Number(p.id)}"]`); if (!card) continue;
-      const un = unidadeDaOferta.get(Number(p.id));
-      if (un) {
-        card.dataset.un = un;
-        card.querySelectorAll('.unsel button').forEach((b) => b.classList.toggle('on', b.dataset.un === un));
-        const pr = card.querySelector('.price'); if (pr) pr.innerHTML = htmlPreco(unidadeEscolhida(p, un), true, p);
-      }
-    }
-    ligarFotos(grid);
+    pintar(dados);
+    return;
+  } catch { if (meu !== buscaN) return; /* segue para a varredura */ }
+  // 2º caminho: varre o catálogo do comprador.
+  const marcar = (lista) => { for (const p of lista) { const un = unidadeComOferta(p); if (un) unidadeDaOferta.set(Number(p.id), un); const f = fimDaOferta(p); if (f?.data) termino.set(Number(p.id), f); } };
+  try {
+    const lista = await varrerCatalogo(meu, (parcial, feitas, total) => { marcar(parcial); pintar(parcial, `procurando… ${Math.round((feitas / total) * 100)}%`); });
+    if (lista === null || meu !== buscaN) return;
+    marcar(lista); pintar(lista);
   } catch (e) {
     if (meu !== buscaN) return;
     produtosDaTela = new Map();
-    grid.innerHTML = '<div class="empty">Promoções indisponíveis no momento. O resto do portal funciona normalmente.<br><button type="button" class="tool" id="ofDeNovo" style="margin-top:12px">Tentar de novo</button></div>';
-    $('ofDeNovo').onclick = () => desenharOfertas();
+    grid.innerHTML = '<div class="empty g360-erro"></div>';
+    mostrarMensagemErro(grid.firstElementChild, e, { aoTentarDeNovo: desenharOfertas });
   }
 }
 

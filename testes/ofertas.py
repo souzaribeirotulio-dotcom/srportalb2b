@@ -70,12 +70,32 @@ with sync_playwright() as pw:
     ctx = br.new_context(viewport={'width': 1280, 'height': 900}); pg = ctx.new_page(); pg.route('**/*', sim.rota)
     entrar(pg, U2); pg.goto(BASE + '/ofertas'); pg.wait_for_selector('#ofCat')
     checar(ids(pg) == [], f'comprador 2 viu ofertas do 1: {ids(pg)}')
-    # Tem de dar erro: função fora do ar → "Promoções indisponíveis", e o resto segue.
+    # Função fora do ar: a página varre o catálogo do comprador e acha as ofertas do mesmo jeito.
     sim.cenario['promocoes'] = 'fora'
-    pg.reload(); pg.wait_for_selector('#ofDeNovo')
-    checar('Promoções indisponíveis no momento' in txt(pg, '#grid'), f'mensagem de indisponível: {txt(pg, "#grid")}')
-    pg.locator('.hb[data-v="cat"]').click(); pg.wait_for_selector('#grid .card'); pg.wait_for_timeout(500)
-    checar(pg.locator('#grid .card').count() > 0, 'catálogo não abriu com a função fora')
+    pg.reload(); pg.wait_for_selector('#ofCat')
+    checar(ids(pg) == [], f'varredura: comprador 2 viu ofertas do 1: {ids(pg)}')
+    ctx.close()
+    ctx = br.new_context(viewport={'width': 390, 'height': 900}); pg = ctx.new_page(); pg.route('**/*', sim.rota)
+    entrar(pg, U1); antes = len(sim.chamadas)
+    pg.locator('#cats [data-ofe]').click()
+    pg.wait_for_function("!/procurando|Carregando|Procurando/.test(document.getElementById('cnt').innerText + document.getElementById('grid').innerText)", timeout=30000)
+    checar(ids(pg) == [106, 107], f'varredura achou: {ids(pg)} · {txt(pg, "#cnt")}')
+    checar(sorted(set(ids(pg))) == sorted(ids(pg)), 'cartão repetido na varredura')
+    checar(not any('110' == str(i) for i in ids(pg)), 'varredura mostrou produto sem promoção')
+    # Segunda abertura em menos de 10 min: usa a lista guardada (só ids) e consulta os preços de novo, sem varrer tudo.
+    pg.locator('.hb[data-v="cat"]:visible, .tabbar [data-v="cat"]:visible').first.click(); pg.wait_for_selector('#grid .card'); pg.wait_for_timeout(400)
+    meio = len(sim.chamadas)
+    pg.locator('#cats [data-ofe]').click(); pg.wait_for_selector('#grid .card[data-id="106"]'); pg.wait_for_timeout(600)
+    paginas_2a = sum(1 for c in sim.chamadas[meio:] if c[0] == 'GET' and c[1] == 'produtos')
+    checar(paginas_2a == 0, f'segunda abertura varreu o catálogo de novo ({paginas_2a} páginas)')
+    guardado = pg.evaluate("Object.keys(sessionStorage).filter(k => k.includes(':ofertas:')).map(k => sessionStorage.getItem(k)).join('')")
+    checar('15.00' not in guardado and 'preco' not in guardado and '106' in guardado, f'guardou mais que os ids: {guardado[:200]}')
+    # Tem de dar erro: catálogo fora do ar também → mensagem de erro com "Tentar de novo".
+    pg.evaluate("Object.keys(sessionStorage).filter(k => k.includes(':ofertas:')).forEach(k => sessionStorage.removeItem(k))")
+    pg.locator('.hb[data-v="cat"]:visible, .tabbar [data-v="cat"]:visible').first.click(); pg.wait_for_selector('#grid .card'); pg.wait_for_timeout(600)
+    sim.cenario['produtos'] = {'falhar': (503, 'INDISPONIVEL', 'Serviço indisponível. Tente de novo em instantes.', 'tentar_de_novo')}
+    pg.locator('#cats [data-ofe]').click(); pg.wait_for_selector('#grid .g360-erro', timeout=20000)
+    checar(pg.locator('#grid .g360-erro button, #grid .g360-erro [role=button]').count() >= 1 or 'Tentar' in txt(pg, '#grid'), f'erro sem "Tentar de novo": {txt(pg, "#grid")}')
     ctx.close(); br.close()
 
 print('Aba Ofertas: todos os testes passaram.' if not falhas else 'FALHAS:\n- ' + '\n- '.join(falhas))

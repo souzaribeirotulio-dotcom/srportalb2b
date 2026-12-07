@@ -1218,3 +1218,4 @@ body.ofertasmode .bnr, body.ofertasmode .hero, body.ofertasmode #depCab, body.of
 .cats .chip.ofe:hover, .cats .chip.ofe.on { background: rgba(255, 138, 61, .28); color: #ffe0c7; }
 @media (max-width: 640px) { .cats:has(.chip.ofe) .cats-dica { display: none; } }
 .cats:has(.chip.ofe) .chip.deps, .cats .chip.ofe { min-width: 156px; display: inline-flex; align-items: center; justify-content: center; }
+.of-proc { color: var(--lima, #b2e04a); font-weight: 600; }
