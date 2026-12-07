@@ -248,3 +248,10 @@ Decisão da Souza Ribeiro: o portal continua tirando da lista as condições a p
 ## Pedido lançado pelo operador em nome do cliente (04/12/2026)
 A Souza Ribeiro recebe muitos pedidos por WhatsApp (texto e áudio). O painel agora tem a aba **Pedidos do WhatsApp** (em teste): a IA lê a mensagem e monta a lista com os produtos e o preço do cliente (`POST operadores/produtos/precos`). Falta o último passo: hoje só a sessão do comprador faz `POST revisoes` e `POST pedidos`, e o login do operador não serve para comprar. Por isso a tela só entrega a lista para a equipe lançar no G360 à mão.
 Pedido: uma operação do operador para revisar e gravar o pedido de um cliente da carteira dele (mesmo corpo de `revisoes`/`pedidos`, com `cliente`, `Idempotency-Key`, vendedor do operador e as mesmas pendências), respeitando os acessos do G360. Assim o pedido do WhatsApp cai no G360 sem redigitar.
+
+## Coluna "Volume" = 1,00 em todos os itens do pedido do portal (07/12/2026)
+
+- Operação: `POST pedidos`. Pedido de 06/12/2026 por volta de 23:30 (pedido_id 143826).
+- O portal manda em cada item só o que o contrato prevê em `ItemEntrada`: `produto_id`, `quantidade` e `unidade` (null = unidade base). Não existe campo de volume no contrato.
+- No G360, a aba Produtos do pedido mostra Volume 1,00 em todos os itens, qualquer que seja o produto ou a quantidade.
+- Pergunta: quem preenche o Volume nos pedidos que entram pela API, e com qual regra? Deveria vir do cadastro do produto ou da embalagem escolhida? Se o portal tiver de informar algo, qual campo do contrato usar?
