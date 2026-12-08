@@ -911,26 +911,36 @@ async function obterOfertas(meu, aoAchar) {
   return lista === null ? null : { lista, fonte: 'varredura' };
 }
 
+/* Varre os produtos que aparecem no portal (lista de códigos com estoque, a mesma da vitrine), em blocos de
+   500 códigos e páginas de 50, 4 consultas por vez. Sem essa lista, percorre o catálogo inteiro (até 80 páginas). */
 async function varrerCatalogo(meu, aoAchar) {
   const achados = new Map();
-  const pagina = async (n) => {
-    const r = await listarProdutos(sessao.token, { pagina: n, limite: 50, segundoPlano: true });
-    for (const p of r.dados || []) if (emOferta(p)) achados.set(Number(p.id), p);
-    return r;
-  };
-  const r1 = await pagina(1);
-  const total = r1.paginacao?.total || 0;
-  const paginas = Math.min(MAX_PAGINAS_OFERTAS, Math.max(1, Math.ceil(total / 50)));
-  aoAchar([...achados.values()], 1, paginas);
-  for (let n = 2; n <= paginas; n += 4) {
+  const guardar = (r) => { for (const p of r.dados || []) if (emOferta(p)) achados.set(Number(p.id), p); return r; };
+  const codigos = await codigosAtivosPublicos().catch(() => null);
+  if (meu !== buscaN) return null;
+  let tarefas;
+  if (codigos?.length) {
+    tarefas = [];
+    for (let i = 0; i < codigos.length; i += 500) {
+      const bloco = codigos.slice(i, i + 500);
+      for (let pg = 1; pg <= Math.ceil(bloco.length / 50); pg += 1) tarefas.push(() => buscarProdutos(sessao.token, { codigos: bloco, pagina: pg, limite: 50 }).then(guardar));
+    }
+  } else {
+    const r1 = guardar(await listarProdutos(sessao.token, { pagina: 1, limite: 50, segundoPlano: true }));
+    const paginas = Math.min(MAX_PAGINAS_OFERTAS, Math.max(1, Math.ceil((r1.paginacao?.total || 0) / 50)));
+    tarefas = [];
+    for (let n = 2; n <= paginas; n += 1) tarefas.push(() => listarProdutos(sessao.token, { pagina: n, limite: 50, segundoPlano: true }).then(guardar));
+  }
+  const total = Math.max(1, tarefas.length);
+  aoAchar([...achados.values()], 0, total);
+  for (let i = 0; i < tarefas.length; i += 4) {
     if (meu !== buscaN) return null;
-    const lote = []; for (let k = n; k < n + 4 && k <= paginas; k += 1) lote.push(pagina(k));
-    await Promise.all(lote);
-    aoAchar([...achados.values()], Math.min(paginas, n + 3), paginas);
+    await Promise.all(tarefas.slice(i, i + 4).map((t) => t()));
+    aoAchar([...achados.values()], Math.min(total, i + 4), total);
   }
   guardarNaAba([...achados.keys()]);
   try { localStorage.setItem(chaveVarrido(), String(Date.now())); } catch { /* */ }
-  gravarOfertasGuardadas([...achados.keys()], total <= MAX_PAGINAS_OFERTAS * 50);
+  gravarOfertasGuardadas([...achados.keys()], true);
   return [...achados.values()];
 }
 

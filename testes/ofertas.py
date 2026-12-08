@@ -5,6 +5,7 @@ import os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 from playwright.sync_api import sync_playwright
 import simulador
+def varredura(c): return (c[0] == 'GET' and c[1] == 'produtos') or (c[0] == 'POST' and c[1] == 'produtos/busca' and 'codigos' in (c[3] or {}))
 from simulador import Sim, BASE
 CHROME = os.environ.get('CHROME') or None
 falhas = []
@@ -89,7 +90,7 @@ with sync_playwright() as pw:
     pg.locator('.hb[data-v="cat"]:visible, .tabbar [data-v="cat"]:visible').first.click(); pg.wait_for_selector('#grid .card'); pg.wait_for_timeout(400)
     meio = len(sim.chamadas)
     pg.locator('#cats [data-ofe]').click(); pg.wait_for_selector('#grid .card[data-id="106"]'); pg.wait_for_timeout(600)
-    paginas_2a = sum(1 for c in sim.chamadas[meio:] if c[0] == 'GET' and c[1] == 'produtos')
+    paginas_2a = sum(1 for c in sim.chamadas[meio:] if varredura(c))
     checar(paginas_2a == 0, f'segunda abertura varreu o catálogo de novo ({paginas_2a} páginas)')
     guardado = pg.evaluate("Object.keys(sessionStorage).filter(k => k.includes(':ofertas:')).map(k => sessionStorage.getItem(k)).join('')")
     checar('15.00' not in guardado and 'preco' not in guardado and '106' in guardado, f'guardou mais que os ids: {guardado[:200]}')
@@ -115,7 +116,7 @@ with sync_playwright() as pw:
         entrar(pg, quem); meio = len(sim.chamadas)
         pg.locator('#cats [data-ofe]').click()
         pg.wait_for_function("!/procurando|Carregando|Procurando|conferindo/.test(document.getElementById('cnt').innerText + document.getElementById('grid').innerText)", timeout=20000); pg.wait_for_timeout(400)
-        varreu = sum(1 for c in sim.chamadas[meio:] if c[0] == 'GET' and c[1] == 'produtos')
+        varreu = sum(1 for c in sim.chamadas[meio:] if varredura(c))
         checar(varreu == 0, f'{quem}: varreu o catálogo com a lista fresca ({varreu} páginas)')
         checar(ids(pg) == esperado, f'{quem}: pela lista compartilhada viu {ids(pg)}, esperado {esperado}')
         ctx.close()
@@ -131,7 +132,7 @@ with sync_playwright() as pw:
     ctx = br.new_context(viewport={'width': 1280, 'height': 900}); pg = ctx.new_page(); pg.route('**/*', sim.rota)
     entrar(pg, U2); meio = len(sim.chamadas)
     pg.locator('#cats [data-ofe]').click(); pg.wait_for_selector('#ofCat', timeout=20000)
-    checar(sum(1 for c in sim.chamadas[meio:] if c[0] == 'GET' and c[1] == 'produtos') >= 1, 'lista velha e não varreu de novo')
+    checar(sum(1 for c in sim.chamadas[meio:] if varredura(c)) >= 1, 'lista velha e não varreu de novo')
     ctx.close(); br.close()
 
 print('Aba Ofertas: todos os testes passaram.' if not falhas else 'FALHAS:\n- ' + '\n- '.join(falhas))
