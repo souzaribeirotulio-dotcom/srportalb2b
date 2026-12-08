@@ -14,6 +14,7 @@ import { carregarExibicao, categorias as categoriasPortal, codigosDaCategoria, c
 import { buscarLocal, temEstoque, variacoes, corrigirBusca, nomeBate, variacoesMedida } from '../catalogo/busca.js';
 import { listarProdutos, buscarProdutos, listarMarcas, produtosPorIds } from '../api/g360.js';
 import { listarPromocoes } from '../api/promocoes.js';
+import { lerOfertasGuardadas, gravarOfertasGuardadas } from '../estado/ofertas-nuvem.js';
 import { sessao, entrar, sair, trocarSenha, vinculoEmAndamento } from '../estado/sessao.js';
 import { iniciarCarrinhoNuvem, sincronizarCarrinho } from '../estado/carrinho-nuvem.js';
 import { adicionar, linhasCarrinho, alterarQuantidade, remover, aoMudarCarrinho, quantidadeLinhas, linhasSemPrecoAtual, atualizarLinha, avisoOferta } from '../estado/carrinho.js';
@@ -872,20 +873,45 @@ function emOferta(p) { return Number(p?.id) > 0 && !oculto(p) && (p.promocao || 
 function unidadeComOferta(p) { return p.promocao ? null : ((p.unidades || []).find((u) => u.promocao)?.id ?? null); }
 function fimDaOferta(p) { return p.promocao?.fim || (p.unidades || []).find((u) => u.promocao)?.promocao?.fim || null; }
 
-/* Varredura do catálogo (reserva enquanto a função promocoes-g360 não responde): percorre GET produtos do
-   comprador em blocos de 50, 4 páginas por vez, e fica com os que vierem com o bloco promocao.
-   Guarda 10 minutos só a lista de ids (nunca preço), nesta aba e para este comprador. */
+/* Reserva enquanto a função promocoes-g360 não responde:
+   1. cópia desta aba (10 min, só ids, deste comprador);
+   2. lista compartilhada do Supabase (só ids), se alguém varreu o catálogo nas últimas 6 horas. Mostra na hora
+      e, se este comprador não varreu nas últimas 24 horas, varre por trás para achar ofertas só dele;
+   3. varredura: percorre GET produtos do comprador em blocos de 50, 4 páginas por vez, fica com os que
+      vierem com o bloco promocao e grava a lista compartilhada para os próximos.
+   Em todos os casos, o que aparece é o que o catálogo deste comprador devolve com promoção, com o preço dele. */
 const LOJA_OF = String(import.meta.env.VITE_G360_LOJA || '').trim();
 const MAX_PAGINAS_OFERTAS = 80;
-function chaveOfertas() { return `g360:${LOJA_OF}:ofertas:${Number(sessao.comprador?.codigo) || 0}`; }
-async function varrerCatalogo(meu, aoAchar) {
+const VALIDADE_LISTA_OFERTAS = 6 * 3600_000; // lista compartilhada vale 6 horas; depois, a próxima abertura varre de novo
+const INTERVALO_VARREDURA_PROPRIA = 24 * 3600_000; // cada comprador varre por trás no máximo 1 vez por dia
+function codigoOf() { return Number(sessao.comprador?.codigo) || 0; }
+function chaveOfertas() { return `g360:${LOJA_OF}:ofertas:${codigoOf()}`; }
+function chaveVarrido() { return `g360:${LOJA_OF}:ofertas-varrido:${codigoOf()}`; } // só a hora, sem produto nem preço
+function varridoHa() { try { return Date.now() - (Number(localStorage.getItem(chaveVarrido())) || 0); } catch { return 0; } }
+function guardarNaAba(ids) { try { sessionStorage.setItem(chaveOfertas(), JSON.stringify({ t: Date.now(), ids })); } catch { /* sem espaço */ } }
+
+/** Produtos em oferta + de onde veio a lista: 'aba', 'nuvem' ou 'varredura'. null = tela mudou. */
+async function obterOfertas(meu, aoAchar) {
   try {
     const g = JSON.parse(sessionStorage.getItem(chaveOfertas()) || 'null');
     if (g && Date.now() - g.t < 600_000 && Array.isArray(g.ids)) {
       const achados = g.ids.length ? await produtosPorIds(sessao.token, g.ids) : new Map();
-      return [...achados.values()].filter(emOferta);
+      return { lista: [...achados.values()].filter(emOferta), fonte: 'aba' };
     }
-  } catch { /* sem cópia: varre */ }
+  } catch { /* sem cópia nesta aba */ }
+  const nuvem = await lerOfertasGuardadas();
+  if (meu !== buscaN) return null;
+  if (nuvem && nuvem.varridoEm && Date.now() - nuvem.varridoEm < VALIDADE_LISTA_OFERTAS) {
+    const achados = nuvem.ids.length ? await produtosPorIds(sessao.token, nuvem.ids) : new Map();
+    const lista = [...achados.values()].filter(emOferta);
+    guardarNaAba(lista.map((p) => Number(p.id)));
+    return { lista, fonte: 'nuvem' };
+  }
+  const lista = await varrerCatalogo(meu, aoAchar);
+  return lista === null ? null : { lista, fonte: 'varredura' };
+}
+
+async function varrerCatalogo(meu, aoAchar) {
   const achados = new Map();
   const pagina = async (n) => {
     const r = await listarProdutos(sessao.token, { pagina: n, limite: 50, segundoPlano: true });
@@ -893,7 +919,8 @@ async function varrerCatalogo(meu, aoAchar) {
     return r;
   };
   const r1 = await pagina(1);
-  const paginas = Math.min(MAX_PAGINAS_OFERTAS, Math.max(1, Math.ceil((r1.paginacao?.total || 0) / 50)));
+  const total = r1.paginacao?.total || 0;
+  const paginas = Math.min(MAX_PAGINAS_OFERTAS, Math.max(1, Math.ceil(total / 50)));
   aoAchar([...achados.values()], 1, paginas);
   for (let n = 2; n <= paginas; n += 4) {
     if (meu !== buscaN) return null;
@@ -901,7 +928,9 @@ async function varrerCatalogo(meu, aoAchar) {
     await Promise.all(lote);
     aoAchar([...achados.values()], Math.min(paginas, n + 3), paginas);
   }
-  try { sessionStorage.setItem(chaveOfertas(), JSON.stringify({ t: Date.now(), ids: [...achados.keys()] })); } catch { /* sem espaço */ }
+  guardarNaAba([...achados.keys()]);
+  try { localStorage.setItem(chaveVarrido(), String(Date.now())); } catch { /* */ }
+  gravarOfertasGuardadas([...achados.keys()], total <= MAX_PAGINAS_OFERTAS * 50);
   return [...achados.values()];
 }
 
@@ -969,12 +998,20 @@ async function desenharOfertas() {
     pintar(dados);
     return;
   } catch { if (meu !== buscaN) return; /* segue para a varredura */ }
-  // 2º caminho: varre o catálogo do comprador.
+  // 2º caminho: lista desta aba, lista compartilhada ou varredura do catálogo do comprador.
   const marcar = (lista) => { for (const p of lista) { const un = unidadeComOferta(p); if (un) unidadeDaOferta.set(Number(p.id), un); const f = fimDaOferta(p); if (f?.data) termino.set(Number(p.id), f); } };
   try {
-    const lista = await varrerCatalogo(meu, (parcial, feitas, total) => { marcar(parcial); pintar(parcial, `procurando… ${Math.round((feitas / total) * 100)}%`); });
-    if (lista === null || meu !== buscaN) return;
-    marcar(lista); pintar(lista);
+    const r = await obterOfertas(meu, (parcial, feitas, total) => { marcar(parcial); pintar(parcial, `procurando… ${Math.round((feitas / total) * 100)}%`); });
+    if (r === null || meu !== buscaN) return;
+    marcar(r.lista);
+    if (r.fonte !== 'nuvem' || varridoHa() < INTERVALO_VARREDURA_PROPRIA) { pintar(r.lista); return; }
+    // Lista compartilhada na tela já; por trás, procura ofertas que sejam só deste comprador (1 vez por dia).
+    pintar(r.lista, 'conferindo ofertas só suas…');
+    const minhas = await varrerCatalogo(meu, () => {}).catch(() => null);
+    if (meu !== buscaN) return;
+    const juntas = new Map(r.lista.map((p) => [Number(p.id), p]));
+    for (const p of minhas || []) juntas.set(Number(p.id), p);
+    marcar([...juntas.values()]); pintar([...juntas.values()]);
   } catch (e) {
     if (meu !== buscaN) return;
     produtosDaTela = new Map();

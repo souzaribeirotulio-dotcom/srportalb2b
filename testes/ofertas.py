@@ -4,6 +4,7 @@ Roda contra http://localhost:5173 (npm run build && npm run preview), com o simu
 import os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 from playwright.sync_api import sync_playwright
+import simulador
 from simulador import Sim, BASE
 CHROME = os.environ.get('CHROME') or None
 falhas = []
@@ -78,10 +79,12 @@ with sync_playwright() as pw:
     ctx = br.new_context(viewport={'width': 390, 'height': 900}); pg = ctx.new_page(); pg.route('**/*', sim.rota)
     entrar(pg, U1); antes = len(sim.chamadas)
     pg.locator('#cats [data-ofe]').click()
-    pg.wait_for_function("!/procurando|Carregando|Procurando/.test(document.getElementById('cnt').innerText + document.getElementById('grid').innerText)", timeout=30000)
+    pg.wait_for_function("!/procurando|Carregando|Procurando|conferindo/.test(document.getElementById('cnt').innerText + document.getElementById('grid').innerText)", timeout=30000)
     checar(ids(pg) == [106, 107], f'varredura achou: {ids(pg)} · {txt(pg, "#cnt")}')
     checar(sorted(set(ids(pg))) == sorted(ids(pg)), 'cartão repetido na varredura')
     checar(not any('110' == str(i) for i in ids(pg)), 'varredura mostrou produto sem promoção')
+    g = sim.ofertas_gravacoes[-1:] 
+    checar(g and sorted(g[0]['p_ids']) == [106, 107] and g[0]['p_completa'] is True, f'varredura não gravou a lista compartilhada: {g}')
     # Segunda abertura em menos de 10 min: usa a lista guardada (só ids) e consulta os preços de novo, sem varrer tudo.
     pg.locator('.hb[data-v="cat"]:visible, .tabbar [data-v="cat"]:visible').first.click(); pg.wait_for_selector('#grid .card'); pg.wait_for_timeout(400)
     meio = len(sim.chamadas)
@@ -93,9 +96,42 @@ with sync_playwright() as pw:
     # Tem de dar erro: catálogo fora do ar também → mensagem de erro com "Tentar de novo".
     pg.evaluate("Object.keys(sessionStorage).filter(k => k.includes(':ofertas:')).forEach(k => sessionStorage.removeItem(k))")
     pg.locator('.hb[data-v="cat"]:visible, .tabbar [data-v="cat"]:visible').first.click(); pg.wait_for_selector('#grid .card'); pg.wait_for_timeout(600)
+    sim.ofertas_nuvem['em'] = None  # sem lista compartilhada: tem de varrer
     sim.cenario['produtos'] = {'falhar': (503, 'INDISPONIVEL', 'Serviço indisponível. Tente de novo em instantes.', 'tentar_de_novo')}
     pg.locator('#cats [data-ofe]').click(); pg.wait_for_selector('#grid .g360-erro', timeout=20000)
     checar(pg.locator('#grid .g360-erro button, #grid .g360-erro [role=button]').count() >= 1 or 'Tentar' in txt(pg, '#grid'), f'erro sem "Tentar de novo": {txt(pg, "#grid")}')
+    ctx.close()
+    # Lista compartilhada fresca: outro comprador (e outra aba) não varre o catálogo; confere só os produtos da lista.
+    sim.cenario.pop('produtos', None)
+    import datetime as _dt
+    sim.ofertas_nuvem = {'ids': {106, 107}, 'em': _dt.datetime.now(_dt.timezone.utc).isoformat()}
+    import re as _re, time as _t
+    loja = _re.search(r'lojas/([a-f0-9]{16})', simulador.API).group(1)
+    for quem, esperado in ((U2, []), (U1, [106, 107])):
+        ctx = br.new_context(viewport={'width': 1280, 'height': 900})
+        # Este comprador já varreu hoje: não varre por trás.
+        ctx.add_init_script(f"localStorage.setItem('g360:{loja}:ofertas-varrido:{sim.compradores[quem]['codigo']}', '{int(_t.time()*1000)}')")
+        pg = ctx.new_page(); pg.route('**/*', sim.rota)
+        entrar(pg, quem); meio = len(sim.chamadas)
+        pg.locator('#cats [data-ofe]').click()
+        pg.wait_for_function("!/procurando|Carregando|Procurando|conferindo/.test(document.getElementById('cnt').innerText + document.getElementById('grid').innerText)", timeout=20000); pg.wait_for_timeout(400)
+        varreu = sum(1 for c in sim.chamadas[meio:] if c[0] == 'GET' and c[1] == 'produtos')
+        checar(varreu == 0, f'{quem}: varreu o catálogo com a lista fresca ({varreu} páginas)')
+        checar(ids(pg) == esperado, f'{quem}: pela lista compartilhada viu {ids(pg)}, esperado {esperado}')
+        ctx.close()
+    # Oferta só de um comprador que não está na lista compartilhada: a varredura por trás (1 vez por dia) acha.
+    sim.ofertas_nuvem['ids'] = set()
+    ctx = br.new_context(viewport={'width': 1280, 'height': 900}); pg = ctx.new_page(); pg.route('**/*', sim.rota)
+    entrar(pg, U1); pg.locator('#cats [data-ofe]').click()
+    pg.wait_for_function("!/procurando|Carregando|Procurando|conferindo/.test(document.getElementById('cnt').innerText + document.getElementById('grid').innerText)", timeout=20000); pg.wait_for_timeout(400)
+    checar(ids(pg) == [106, 107], f'varredura por trás não achou as ofertas só do comprador: {ids(pg)}')
+    ctx.close()
+    # Tem de varrer de novo: lista com mais de 6 horas.
+    sim.ofertas_nuvem['em'] = '2026-01-01T00:00:00+00:00'
+    ctx = br.new_context(viewport={'width': 1280, 'height': 900}); pg = ctx.new_page(); pg.route('**/*', sim.rota)
+    entrar(pg, U2); meio = len(sim.chamadas)
+    pg.locator('#cats [data-ofe]').click(); pg.wait_for_selector('#ofCat', timeout=20000)
+    checar(sum(1 for c in sim.chamadas[meio:] if c[0] == 'GET' and c[1] == 'produtos') >= 1, 'lista velha e não varreu de novo')
     ctx.close(); br.close()
 
 print('Aba Ofertas: todos os testes passaram.' if not falhas else 'FALHAS:\n- ' + '\n- '.join(falhas))

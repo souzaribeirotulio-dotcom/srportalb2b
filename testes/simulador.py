@@ -33,6 +33,7 @@ class Sim:
         self.vitrine_aberta = True; self.vitrine_chamadas = []
         self.cond_vistas = {}; self.cond_ocultas = {}
         self.carrinhos = {}
+        self.ofertas_nuvem = {'ids': set(), 'em': None}; self.ofertas_gravacoes = []
         self.compradores = {
             '11.111.111/0001-11': {'senha': 'Teste12', 'codigo': 1165, 'nome': 'Comprador Fictício Um LTDA', 'fantasia': 'Fictício Um', 'bloq': False},
             '22.222.222/0001-22': {'senha': 'Teste34', 'codigo': 1919, 'nome': 'Comprador Fictício Dois LTDA', 'fantasia': 'Fictício Dois', 'bloq': False},
@@ -1077,6 +1078,18 @@ class Sim:
             self.cond_vistas[cod] = [(int(c['id']), c['descricao']) for c in b.get('p_condicoes', [])]
             oc = sorted(set(self.cond_ocultas.get(0, [])) | set(self.cond_ocultas.get(cod, [])))
             return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps(oc))
+        if tabela == 'rpc/portal_ofertas_ler':
+            if not valido: return route.fulfill(status=400, headers=cab, content_type='application/json', body=json.dumps({'message': 'sessao'}))
+            o = self.ofertas_nuvem
+            return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps({'ids': sorted(o['ids']), 'varrido_em': o['em']}))
+        if tabela == 'rpc/portal_ofertas_gravar':
+            if not valido: return route.fulfill(status=400, headers=cab, content_type='application/json', body=json.dumps({'message': 'sessao'}))
+            b = json.loads(req.post_data or '{}')
+            assert set(b) == {'p_ids', 'p_completa'} and all(isinstance(i, int) for i in b['p_ids']), f'gravação de ofertas fora do formato: {b}'
+            self.ofertas_nuvem['ids'] |= set(b['p_ids'])
+            if b['p_completa']: self.ofertas_nuvem['em'] = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()
+            self.ofertas_gravacoes.append(b)
+            return route.fulfill(status=200, headers=cab, content_type='application/json', body='true')
         if tabela == 'rpc/portal_carrinho_ler':
             if not valido: return route.fulfill(status=400, headers=cab, content_type='application/json', body=json.dumps({'message': 'sessao'}))
             return route.fulfill(status=200, headers=cab, content_type='application/json', body=json.dumps(self.carrinhos.get(s['codigo'])))
