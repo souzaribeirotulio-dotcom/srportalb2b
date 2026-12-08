@@ -981,9 +981,20 @@ function ligarModalFotos() {
   drop.addEventListener('dragleave', () => drop.classList.remove('on'));
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('on'); enviarArquivos([...e.dataTransfer.files]); });
   $('fxTh').addEventListener('click', (e) => { const b = e.target.closest('[data-item]'); if (b) { fx.sel = Number(b.dataset.item); desenharFotos(); } });
+  // Colar a imagem (08/12/2026): Ctrl+V com a janela de fotos aberta, ou o botão "Colar imagem".
+  drop.insertAdjacentHTML('afterend', '<div class="row" style="margin-top:8px;gap:8px;align-items:center"><button type="button" class="btn sec" id="fxColar" style="height:38px">📋 Colar imagem</button><span class="hint" style="margin:0">ou aperte Ctrl+V (no Mac, ⌘+V) com esta janela aberta</span></div>');
+  $('fxColar').onclick = colarDaAreaDeTransferencia;
+  document.addEventListener('paste', (e) => {
+    if (!$('mod')?.classList.contains('open') || !fx.gal) return;
+    if (e.target.closest?.('input, textarea')) return;
+    const f = [...(e.clipboardData?.items || [])].find((x) => x.kind === 'file' && x.type.startsWith('image/'))?.getAsFile();
+    if (f) { e.preventDefault(); enviarArquivos([nomearColada(f)]); return; }
+    const txt = (e.clipboardData?.getData('text') || '').trim();
+    if (/^https?:\/\//i.test(txt)) avisoColar('Isso é o endereço da imagem. Clique com o botão direito na foto e escolha "Copiar imagem", depois cole aqui.');
+  });
   $('fxAct').addEventListener('click', acaoFoto);
   const hint = document.querySelector('#mod .hint');
-  if (hint) hint.innerHTML = 'Achou a foto no Google ou no Mercado Livre? Salve a imagem no computador ou celular e envie acima. Fotos em outro formato viram JPEG automaticamente (até 2 MB, no máximo 12 por produto).';
+  if (hint) hint.innerHTML = 'Achou a foto no Google ou no Mercado Livre? Clique com o botão direito na foto → <b>Copiar imagem</b> e cole aqui (Ctrl+V ou o botão Colar imagem), ou salve a imagem e envie acima. Fotos em outro formato viram JPEG automaticamente (até 2 MB, no máximo 12 por produto).';
   if (!$('fxRes')) $('opts').insertAdjacentHTML('beforebegin', '<div id="fxRes" aria-live="polite"></div>');
 }
 
@@ -1053,6 +1064,21 @@ async function acaoFoto(e) {
     toast('Fotos atualizadas no G360 ✓');
     desenharFotos();
   } catch (err) { b.disabled = false; mostrarMensagemErro($('fxRes'), err); }
+}
+
+function nomearColada(f) { return new File([f], f.name && f.name !== 'image.png' ? f.name : 'imagem colada', { type: f.type }); }
+function avisoColar(t) { $('fxRes').innerHTML = `<div class="rv-aviso">${esc(t)}</div>`; }
+/** Botão "Colar imagem": lê a imagem copiada (o navegador pode pedir permissão). */
+async function colarDaAreaDeTransferencia() {
+  if (!fx.gal) return;
+  if (!navigator.clipboard?.read) { avisoColar('Este navegador não deixa colar pelo botão. Use Ctrl+V (no Mac, ⌘+V) com esta janela aberta.'); return; }
+  try {
+    for (const item of await navigator.clipboard.read()) {
+      const tipo = item.types.find((t) => t.startsWith('image/'));
+      if (tipo) { const b = await item.getType(tipo); await enviarArquivos([new File([b], 'imagem colada', { type: tipo })]); return; }
+    }
+    avisoColar('Não há imagem copiada. Clique com o botão direito na foto e escolha "Copiar imagem", depois toque em Colar imagem.');
+  } catch { avisoColar('O navegador não liberou a área de transferência. Use Ctrl+V (no Mac, ⌘+V) com esta janela aberta, ou permita o acesso quando ele pedir.'); }
 }
 
 async function enviarArquivos(lista) {
