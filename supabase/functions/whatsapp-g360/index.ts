@@ -377,6 +377,8 @@ async function assinaEnvio(id: number) {
   return Array.from(b.slice(0, 10), (x) => x.toString(16).padStart(2, "0")).join("");
 }
 const tokenEnvio = async (id: number) => `${id}.${await assinaEnvio(id)}`;
+/** Link do WhatsApp (09/12/2026): endereço do próprio portal; o portal avisa o clique a esta função (?c=) e tira o código da barra. */
+const linkPortal = async (id: number) => (PORTAL ? `${PORTAL}/?r=${await tokenEnvio(id)}` : `${URL_FUNCAO}?c=${await tokenEnvio(id)}`);
 async function envioDoToken(t: string | null): Promise<number | null> {
   const m = /^([0-9]{1,15})\.([a-f0-9]{20})$/.exec(String(t ?? ""));
   if (!m) return null;
@@ -576,7 +578,7 @@ async function rodar(forcarSimulacao: boolean) {
       });
       if (id === null) { res.pulados++; continue; }
       if (real) {
-        const portal = `${URL_FUNCAO}?c=${await tokenEnvio(id)}`;
+        const portal = await linkPortal(id);
         const r = canal === "email"
           ? await enviarEmail(contato, dest, montarTexto(g.assunto, c).slice(0, 150), montarTexto(g.email_texto, c), id, c.itens ?? [])
           : await enviarParceiro(contato, g.modelo, montarTexto(g.texto, c, portal), c, portal, id);
@@ -866,7 +868,7 @@ Deno.serve(async (req) => {
         if (envio === null) continue;
         const r = camp.canal === "email"
           ? await enviarEmail(contato, dest, montarTexto(camp.assunto, c).slice(0, 150), montarTexto(camp.corpo, c), envio)
-          : await (async () => { const lk = `${URL_FUNCAO}?c=${await tokenEnvio(envio)}`; return enviarParceiro(contato, camp.modelo, montarTexto(camp.corpo, c, lk), c, lk, envio); })();
+          : await (async () => { const lk = await linkPortal(envio); return enviarParceiro(contato, camp.modelo, montarTexto(camp.corpo, c, lk), c, lk, envio); })();
         await admin.from("whatsapp_envios").update({ modo: r.ok ? "enviado" : "erro", detalhe: `${r.detalhe} Envio manual de ${op.nome}.`.slice(0, 300), provedor_id: (r as { provedor_id?: string }).provedor_id ?? null }).eq("id", envio);
         if (r.ok) res.enviados++; else res.erros++;
         if (camp.canal === "email") await esperar(RITMO_EMAIL_MS);

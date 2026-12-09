@@ -228,7 +228,19 @@ async function desenhar() {
   }, rota[1], params, estado);
 }
 
+/* Link do WhatsApp do remarketing (?r=<envio>.<assinatura>): avisa o clique ao servidor e tira o código da barra. */
+function marcarCliqueRemarketing() {
+  try {
+    const u = new URL(location.href); const r = u.searchParams.get('r');
+    if (!r) return;
+    u.searchParams.delete('r'); history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    const base = String(import.meta.env.VITE_PONTE_URL || '').trim().replace(/\/ponte-g360$/, '/whatsapp-g360');
+    if (/^\d{1,15}\.[a-f0-9]{20}$/.test(r) && /\/whatsapp-g360$/.test(base)) fetch(`${base}?c=${r}`, { mode: 'no-cors', credentials: 'omit', keepalive: true }).catch(() => {});
+  } catch { /* sem efeito */ }
+}
+
 if (ATIVO) {
+  marcarCliqueRemarketing();
   montarRaiz();
   ligarCamadas();
   window.addEventListener('popstate', desenhar);
