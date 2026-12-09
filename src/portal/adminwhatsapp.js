@@ -19,6 +19,8 @@ let rascunho = null;
 
 export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
   let cfg = null; let envios = null; let saidas = null; let erro = ''; let ultimaRodada = null; let erroGatilho = '';
+  let removendo = ''; // gatilho esperando o segundo toque em "Remover"
+  let pendente = false; // adicionou ou removeu e ainda não salvou
   let res = null; let resDias = 30; let resErro = '';
   let modelos = null; let modelosErro = ''; // modelos do WhatsApp aprovados pela Meta (Zaper)
   // Envio manual: o rascunho fica no módulo, para não se perder quando a aba é desenhada de novo.
@@ -77,7 +79,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
     }
     const linhas = [...porG.values()];
     const tot = linhas.reduce((a, t) => { for (const k of Object.keys(t)) if (typeof t[k] === 'number') a[k] = (a[k] || 0) + t[k]; return a; }, { gatilho: 'total' });
-    const linha = (t, forte) => `<tr${forte ? ' class="wpp-tot"' : ''}><td>${esc(forte ? 'Total' : (ROT[t.gatilho] || t.gatilho))}</td><td>${t.enviados}</td><td>${t.email ? pct(t.abertos, t.email) : '—'}</td><td>${pct(t.cliques, t.enviados)}</td><td><b>${t.pedidos}</b>${t.aguardando_nota ? ` <small class="hint">+${t.aguardando_nota} sem nota</small>` : ''}</td><td><b>${brl(t.faturamento)}</b></td><td>${t.devolvidos + t.spam ? `${t.devolvidos} / ${t.spam}` : '—'}</td></tr>`;
+    const linha = (t, forte) => `<tr${forte ? ' class="wpp-tot"' : ''}><td>${esc(forte ? 'Total' : rotulo(t.gatilho))}</td><td>${t.enviados}</td><td>${t.email ? pct(t.abertos, t.email) : '—'}</td><td>${pct(t.cliques, t.enviados)}</td><td><b>${t.pedidos}</b>${t.aguardando_nota ? ` <small class="hint">+${t.aguardando_nota} sem nota</small>` : ''}</td><td><b>${brl(t.faturamento)}</b></td><td>${t.devolvidos + t.spam ? `${t.devolvidos} / ${t.spam}` : '—'}</td></tr>`;
     return `<div class="wpp-res"><table class="wpp-tab"><thead><tr><th>Gatilho</th><th>Enviadas</th><th>Abertura</th><th>Clique</th><th>Pedidos</th><th>Faturamento</th><th>Devolvido / spam</th></tr></thead>
       <tbody>${linhas.map((t) => linha(t, false)).join('')}${linhas.length > 1 ? linha(tot, true) : ''}</tbody></table></div>
       <small class="hint" style="display:block;margin-top:6px">Pedido conta quando o cliente compra pelo portal em até 7 dias depois da mensagem (vale a mensagem mais recente), só com nota fiscal emitida e sem cancelado. Abertura só nos e-mails; alguns programas de e-mail bloqueiam a imagem que conta a abertura, então o número real costuma ser maior.${res.nota_conferida ? '' : ' <b>Não foi possível conferir as notas agora:</b> os pedidos podem incluir algum sem nota.'}${res.saidas ? ` ${res.saidas} pessoa${res.saidas === 1 ? '' : 's'} saiu${res.saidas === 1 ? '' : 'ram'} da lista no período.` : ''}${res.webhook_resend ? '' : ' Entregue, devolvido e spam aparecem quando o aviso do Resend (webhook) estiver ligado.'}</small>`;
@@ -86,17 +88,24 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
   const situacao = (pronto, ligado, nome, falta) => (!pronto ? `<li><b>${nome}:</b> 🧪 simulação — ${falta}</li>`
     : ligado ? `<li><b>${nome}:</b> 🟢 enviando de verdade</li>` : `<li><b>${nome}:</b> 🧪 simulação — pronto, falta ligar abaixo</li>`);
 
+  const rotulo = (k) => cfg?.definicoes?.[k]?.rotulo || ROT[k] || cfg?.tipos?.[String(k).replace(/_\d+$/, '')]?.rotulo || k;
   const cartaoGatilho = (k) => {
     const g = cfg.gatilhos[k]; const d = cfg.definicoes[k]; const cx = g.canais || {};
-    return `<div class="wpp-g${g.ativo ? ' on' : ''}" data-g="${esc(k)}">
-      <label class="wpp-liga"><input type="checkbox" data-ativo ${g.ativo ? 'checked' : ''}> <b>${esc(d.rotulo)}</b></label>
+    const tipo = d.tipo || g.tipo || k; const base = cfg.tipos?.[tipo]?.rotulo || d.rotulo;
+    return `<div class="wpp-g${g.ativo ? ' on' : ''}" data-g="${esc(k)}" data-tipo="${esc(tipo)}">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <label class="wpp-liga"><input type="checkbox" data-ativo ${g.ativo ? 'checked' : ''}> <b>${esc(d.rotulo)}</b></label>
+        <button class="tool${removendo === k ? ' perigo' : ''}" type="button" data-remover="${esc(k)}">${removendo === k ? 'Toque de novo para remover' : '🗑️ Remover'}</button>
+      </div>
+      ${d.descricao ? `<small class="hint" style="display:block;margin:2px 0 6px">${esc(d.descricao)}</small>` : ''}
       ${erroGatilho === k && erro ? `<div class="okmsg bad" style="margin:6px 0">${esc(erro)}</div>` : ''}
       <div class="row wpp-canais" style="gap:14px;flex-wrap:wrap">
         <label class="wpp-liga"><input type="checkbox" data-canal="whatsapp" ${cx.whatsapp ? 'checked' : ''}> 💬 WhatsApp</label>
         <label class="wpp-liga"><input type="checkbox" data-canal="email" ${cx.email ? 'checked' : ''}> ✉️ E-mail</label>
       </div>
       <div class="fgrid">
-        <div><label>Mandar depois de</label><div class="row" style="gap:6px;align-items:center"><input class="inp" data-espera type="number" min="${d.min}" max="${d.max}" value="${Number(g.espera)}" style="max-width:90px"> <span class="hint" style="margin:0">${esc(d.unidade)}</span></div></div>
+        <div><label>Nome no painel (opcional)</label><input class="inp" data-nome maxlength="60" value="${esc(g.nome || '')}" placeholder="${esc(base)}"></div>
+        <div><label>${tipo === 'recompra' ? 'Folga depois do intervalo médio' : tipo === 'sem_comprar' ? 'Dias sem comprar' : 'Mandar depois de'}</label><div class="row" style="gap:6px;align-items:center"><input class="inp" data-espera type="number" min="${d.min}" max="${d.max}" value="${Number(g.espera)}" style="max-width:90px"> <span class="hint" style="margin:0">${esc(d.unidade)}</span></div></div>
       </div>
       <div class="wpp-bloco" data-bloco="whatsapp" ${cx.whatsapp ? '' : 'hidden'}>
         <div class="fgrid">
@@ -111,7 +120,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
             <small class="hint" style="display:block;margin-top:4px">O e-mail sai com o visual do portal, o botão "Entrar no portal" e o link "Não quero mais receber". Deixe uma linha em branco entre os parágrafos.</small></div>
         </div>
       </div>
-      <small class="hint" style="display:block;margin-top:6px">Use {nome} (primeiro nome do responsável), {empresa} e {portal} (endereço do portal).${k === 'carrinho_abandonado' ? ' {itens} põe a lista dos produtos do carrinho (no e-mail, com foto).' : ''}</small>
+      <small class="hint" style="display:block;margin-top:6px">Use {nome} (primeiro nome do responsável), {empresa} e {portal} (endereço do portal).${tipo === 'carrinho_abandonado' ? ' {itens} põe a lista dos produtos do carrinho (no e-mail, com foto).' : ''}</small>
     </div>`;
   };
 
@@ -134,7 +143,13 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
       </div>
       <div id="wpResBox">${quadroResultados()}</div>
       <h3 class="wpp-h">⚙️ Envios automáticos</h3>
-      <div class="wpp-gs">${Object.keys(cfg.definicoes).map(cartaoGatilho).join('')}</div>
+      <div class="wpp-gs">${Object.keys(cfg.definicoes).map(cartaoGatilho).join('') || '<div class="hint">Nenhum gatilho. Adicione um abaixo.</div>'}</div>
+      ${cfg.tipos ? `<div class="row" style="gap:6px;flex-wrap:wrap;align-items:flex-end;margin-top:10px">
+        <div style="flex:1 1 220px"><label for="wpNovoTipo">Adicionar gatilho</label><select class="inp" id="wpNovoTipo">${Object.entries(cfg.tipos).map(([t, v]) => `<option value="${esc(t)}">${esc(v.rotulo)}</option>`).join('')}</select></div>
+        <button class="tool" id="wpAdd" type="button" ${Object.keys(cfg.gatilhos).length >= (cfg.max_gatilhos || 12) ? 'disabled' : ''}>+ Adicionar</button>
+      </div>
+      <small class="hint" style="display:block;margin-top:4px">O gatilho novo entra desligado. Revise os textos, ligue e toque em Salvar.</small>` : ''}
+      ${pendente ? '<div class="wpp-pend" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#fff6db;color:#7a5a00;font-size:13px">Você adicionou ou removeu gatilhos. Toque em Salvar para valer.</div>' : ''}
       <div class="fgrid" style="margin-top:12px">
         <div><label for="wpInt">Intervalo mínimo entre mensagens para a mesma pessoa (em cada canal)</label><div class="row" style="gap:6px;align-items:center"><input class="inp" id="wpInt" type="number" min="1" max="30" value="${Number(cfg.intervalo_dias)}" style="max-width:90px"> <span class="hint" style="margin:0">dias</span></div></div>
         <div style="display:grid;gap:2px;align-content:end">
@@ -178,7 +193,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
       </div>
 
       <h3 class="wpp-h">Últimos envios</h3>
-      ${envios?.length ? `<div class="wpp-lista">${envios.map((e) => `<div class="wpp-l"><span><b>${ICONE[e.canal] || ''} ${esc(e.empresa || 'Cliente')}</b><small>${esc(ROT[e.gatilho] || e.gatilho)} · ${esc(contatoDe(e))} · ${esc(quando(e.criado_em))}</small></span><span class="wpp-m ${esc(e.modo)}" title="${esc(e.detalhe || '')}">${esc(MODO[e.modo] || e.modo)}</span></div>`).join('')}</div>`
+      ${envios?.length ? `<div class="wpp-lista">${envios.map((e) => `<div class="wpp-l"><span><b>${ICONE[e.canal] || ''} ${esc(e.empresa || 'Cliente')}</b><small>${esc(rotulo(e.gatilho))} · ${esc(contatoDe(e))} · ${esc(quando(e.criado_em))}</small></span><span class="wpp-m ${esc(e.modo)}" title="${esc(e.detalhe || '')}">${esc(MODO[e.modo] || e.modo)}</span></div>`).join('')}</div>`
         : '<div class="hint">Nenhum envio ainda. Ligue um gatilho, salve e toque em "Simular agora".</div>'}
 
       <h3 class="wpp-h">Não mandar mais para</h3>
@@ -196,6 +211,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
       const gatilhos = {};
       alvo.querySelectorAll('.wpp-g[data-g]').forEach((el) => {
         gatilhos[el.dataset.g] = {
+          tipo: el.dataset.tipo, nome: el.querySelector('[data-nome]')?.value.trim() || '',
           ativo: el.querySelector('[data-ativo]').checked, espera: Number(el.querySelector('[data-espera]').value),
           canais: { whatsapp: el.querySelector('[data-canal="whatsapp"]').checked, email: el.querySelector('[data-canal="email"]').checked },
           modelo: el.querySelector('[data-modelo]').value.trim(), texto: el.querySelector('[data-texto]').value.trim(),
@@ -206,7 +222,24 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
     };
     // Recusa ao salvar (09/12/2026): o que foi marcado na tela continua marcado, e o aviso aparece no próprio gatilho
     // e ao lado do Salvar (antes a tela voltava ao que estava salvo e a marcação "sumia").
-    const manterNaTela = (f) => { cfg = { ...cfg, intervalo_dias: f.intervalo_dias, envio_ligado: f.envio_ligado, email_ligado: f.email_ligado, gatilhos: { ...cfg.gatilhos, ...f.gatilhos } }; };
+    const manterNaTela = (f) => {
+      const definicoes = {};
+      for (const [k, g] of Object.entries(f.gatilhos)) { const t = cfg.tipos?.[g.tipo] || cfg.definicoes[k] || {}; definicoes[k] = { ...(cfg.definicoes[k] || {}), tipo: g.tipo, rotulo: g.nome || t.rotulo || 'Gatilho', descricao: t.descricao, unidade: t.unidade, min: t.min, max: t.max }; }
+      cfg = { ...cfg, intervalo_dias: f.intervalo_dias, envio_ligado: f.envio_ligado, email_ligado: f.email_ligado, gatilhos: f.gatilhos, definicoes };
+    };
+    alvo.querySelector('#wpAdd')?.addEventListener('click', () => {
+      const f = lerForm(); const tipo = alvo.querySelector('#wpNovoTipo').value; const t = cfg.tipos[tipo]; if (!t) return;
+      let id = tipo; for (let n = 2; f.gatilhos[id]; n++) id = `${tipo}_${n}`;
+      f.gatilhos[id] = { ...JSON.parse(JSON.stringify(t.padrao)), tipo, nome: '', ativo: false };
+      manterNaTela(f); removendo = ''; pendente = true; erro = ''; erroGatilho = ''; pintar();
+      alvo.querySelector(`.wpp-g[data-g="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+    alvo.querySelectorAll('[data-remover]').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.remover; const f = lerForm();
+      if (removendo !== k) { removendo = k; manterNaTela(f); pintar(); return; }
+      delete f.gatilhos[k]; removendo = ''; pendente = true; if (erroGatilho === k) { erro = ''; erroGatilho = ''; }
+      manterNaTela(f); pintar();
+    }));
     const irParaErro = () => { const el = alvo.querySelector(erroGatilho ? `.wpp-g[data-g="${erroGatilho}"]` : '#wpErroSalvar'); el?.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
     alvo.querySelector('#wpSalvar').onclick = async (ev) => {
       const f = lerForm();
@@ -217,10 +250,11 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
         pintar(); irParaErro(); return;
       }
       const b = ev.currentTarget; b.disabled = true; b.textContent = 'Salvando…';
-      try { cfg = { ...cfg, ...(await chamar('config_salvar', f)).dados }; erro = ''; erroGatilho = ''; toast('Remarketing salvo ✓'); }
+      try { cfg = { ...cfg, ...(await chamar('config_salvar', f)).dados }; erro = ''; erroGatilho = ''; pendente = false; removendo = ''; toast('Remarketing salvo ✓'); }
       catch (e) {
         manterNaTela(f); erro = `${e.message} Nada foi salvo ainda.`;
-        erroGatilho = Object.entries(cfg.definicoes || {}).find(([, d]) => d?.rotulo && e.message.startsWith(d.rotulo))?.[0] || '';
+        const g = e.corpo?.gatilho;
+        erroGatilho = (g && cfg.gatilhos[g] ? g : Object.entries(cfg.definicoes || {}).find(([, d]) => d?.rotulo && e.message.startsWith(d.rotulo))?.[0]) || '';
       }
       pintar(); if (erro) irParaErro();
     };

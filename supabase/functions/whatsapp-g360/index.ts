@@ -5,6 +5,9 @@
    - cadastro_sem_senha: ficha criada (aprovado com código do G360) e o cliente ainda não entrou.
    - sem_primeira_compra: já entrou no portal e ainda não fez pedido.
    - carrinho_abandonado: deixou itens no carrinho e não finalizou.
+   - sem_comprar (09/12/2026): já comprou pelo portal e está há X dias sem pedir de novo.
+   - recompra (09/12/2026): passou do intervalo médio entre os pedidos do cliente, mais a folga.
+   O painel adiciona e remove gatilhos (até 12), de qualquer tipo; cada um tem o próprio nome, prazo, canais e textos.
    Recebe quem se cadastrou pelo portal (aceita_whatsapp, gravado em todo cadastro por decisão da Souza
    Ribeiro), não está na lista de saída e não recebeu nada nos últimos N dias (intervalo do painel).
 
@@ -81,27 +84,53 @@ const MAX_MANUAL = 100; // por lote: o painel manda o próximo lote da mesma cam
 const RITMO_EMAIL_MS = 500; // o Resend aceita poucas mensagens por segundo
 const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-type Gatilho = { ativo: boolean; espera: number; modelo: string; texto: string; canais: { whatsapp: boolean; email: boolean }; assunto: string; email_texto: string };
-const DEF: Record<string, { rotulo: string; unidade: "horas" | "dias"; min: number; max: number; padrao: Gatilho }> = {
+type Gatilho = { tipo: string; nome: string; ativo: boolean; espera: number; modelo: string; texto: string; canais: { whatsapp: boolean; email: boolean }; assunto: string; email_texto: string };
+/* Tipos de gatilho (09/12/2026): o painel adiciona e remove gatilhos; cada um é de um destes tipos, com prazo, canais e textos próprios.
+   Os três primeiros vêm de fábrica (com o id igual ao tipo). Gatilhos novos ganham id "<tipo>_<n>". */
+type Padrao = Omit<Gatilho, "tipo" | "nome">;
+const DEF: Record<string, { rotulo: string; descricao: string; unidade: "horas" | "dias"; min: number; max: number; padrao: Padrao }> = {
   cadastro_sem_senha: {
-    rotulo: "Cadastrou e não criou a senha", unidade: "horas", min: 1, max: 168,
+    rotulo: "Cadastrou e não criou a senha", descricao: "Cadastro aprovado, e o cliente ainda não entrou no portal.", unidade: "horas", min: 1, max: 168,
     padrao: { ativo: false, espera: 24, modelo: "", texto: "Olá, {nome}! Seu acesso ao Portal B2B da Souza Ribeiro já está pronto. Entre em {portal}, toque em Entrar e depois em \"Ainda não tenho senha\" para criar a sua e ver os seus preços.",
       canais: { whatsapp: true, email: true }, assunto: "{nome}, seu acesso ao Portal B2B está pronto",
       email_texto: "Olá, {nome}!\n\nO acesso da {empresa} ao Portal B2B da Souza Ribeiro já está pronto. Falta só criar a sua senha: entre no portal, toque em Entrar e depois em \"Ainda não tenho senha\".\n\nOs seus preços e as compras já estão liberados." },
   },
   sem_primeira_compra: {
-    rotulo: "Entrou e ainda não comprou", unidade: "dias", min: 1, max: 30,
+    rotulo: "Entrou e ainda não comprou", descricao: "Já entrou no portal e ainda não fez o primeiro pedido.", unidade: "dias", min: 1, max: 30,
     padrao: { ativo: false, espera: 3, modelo: "", texto: "Olá, {nome}! Os seus preços na Souza Ribeiro já estão liberados no portal. Que tal fazer o primeiro pedido? {portal}",
       canais: { whatsapp: true, email: true }, assunto: "{nome}, seus preços já estão liberados",
       email_texto: "Olá, {nome}!\n\nOs preços da {empresa} já estão liberados no Portal B2B da Souza Ribeiro: descartáveis, embalagens, limpeza e copa com preço de distribuidor.\n\nQue tal fazer o primeiro pedido? Leva poucos minutos." },
   },
   carrinho_abandonado: {
-    rotulo: "Deixou itens no carrinho", unidade: "horas", min: 1, max: 72,
+    rotulo: "Deixou itens no carrinho", descricao: "Montou o carrinho e não finalizou o pedido.", unidade: "horas", min: 1, max: 72,
     padrao: { ativo: false, espera: 4, modelo: "", texto: "Olá, {nome}! Você deixou itens no carrinho do Portal B2B. É só entrar e finalizar: {portal}",
       canais: { whatsapp: true, email: true }, assunto: "{nome}, você deixou itens no carrinho",
       email_texto: "Olá, {nome}!\n\nVocê deixou itens no carrinho do Portal B2B da Souza Ribeiro. Eles continuam lá: é só entrar e finalizar o pedido.\n\n{itens}" },
   },
+  sem_comprar: {
+    rotulo: "Já comprou e parou de comprar", descricao: "Fez pedido pelo portal e está há X dias sem pedir de novo. Sai uma vez para cada último pedido.", unidade: "dias", min: 7, max: 180,
+    padrao: { ativo: false, espera: 30, modelo: "", texto: "Olá, {nome}! Faz um tempo que a {empresa} não faz pedido com a gente. Seus preços continuam liberados no portal: {portal}",
+      canais: { whatsapp: true, email: true }, assunto: "{nome}, sentimos a falta da {empresa}",
+      email_texto: "Olá, {nome}!\n\nFaz um tempo que a {empresa} não faz pedido no Portal B2B da Souza Ribeiro. Os seus preços continuam liberados, e a entrega é direto na sua empresa.\n\nSe preferir, responda este e-mail que montamos o pedido para você." },
+  },
+  recompra: {
+    rotulo: "Hora de repor (recompra)", descricao: "Cliente com 2 pedidos ou mais pelo portal: sai quando passa do intervalo médio entre os pedidos dele, mais a folga escolhida.", unidade: "dias", min: 0, max: 30,
+    padrao: { ativo: false, espera: 2, modelo: "", texto: "Olá, {nome}! Está chegando a hora de repor os itens da {empresa}. Seus produtos recorrentes estão no portal: {portal}",
+      canais: { whatsapp: true, email: true }, assunto: "{nome}, hora de repor os itens da {empresa}",
+      email_texto: "Olá, {nome}!\n\nPelo ritmo dos seus pedidos, está chegando a hora de repor os itens da {empresa}. Os seus produtos recorrentes estão no portal, prontos para pedir de novo." },
+  },
 };
+const FABRICA = ["cadastro_sem_senha", "sem_primeira_compra", "carrinho_abandonado"];
+const MAX_GATILHOS = 12;
+const idValido = (k: string) => /^[a-z][a-z_]{2,29}(_[0-9]{1,3})?$/.test(k);
+const tipoDe = (k: string, x?: { tipo?: unknown }) => { const t = typeof x?.tipo === "string" ? x.tipo : k; return DEF[t] ? t : (DEF[k] ? k : null); };
+/** O que o painel precisa para desenhar os gatilhos: definição de cada um (por id) e os tipos que dá para adicionar. */
+function catalogo(cfg: { gatilhos: Record<string, Gatilho> }) {
+  const definicoes = Object.fromEntries(Object.entries(cfg.gatilhos).map(([k, g]) => { const v = DEF[g.tipo]; return [k, { tipo: g.tipo, rotulo: rotuloDe(g), descricao: v.descricao, unidade: v.unidade, min: v.min, max: v.max }]; }));
+  const tipos = Object.fromEntries(Object.entries(DEF).map(([k, v]) => [k, { rotulo: v.rotulo, descricao: v.descricao, unidade: v.unidade, min: v.min, max: v.max, padrao: v.padrao }]));
+  return { definicoes, tipos, max_gatilhos: MAX_GATILHOS };
+}
+const rotuloDe = (g: Pick<Gatilho, "tipo" | "nome"> | undefined) => (g?.nome || DEF[g?.tipo ?? ""]?.rotulo || "Gatilho");
 
 const texto = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 async function resumo(t: string) {
@@ -166,30 +195,42 @@ async function podeRemarketing(op: { codigo: number; usuario: string; nome: stri
 async function lerConfig() {
   const { data, error } = await admin.from("whatsapp_config").select("envio_ligado, email_ligado, intervalo_dias, gatilhos, atualizado_em, atualizado_por").eq("loja", LOJA).maybeSingle();
   if (error) throw error;
-  const g = (data?.gatilhos ?? {}) as Record<string, Partial<Gatilho>>;
+  // Sem configuração salva: os três de fábrica. Com configuração, vale o que está salvo (o painel pode ter removido algum).
+  const g = (data?.gatilhos && typeof data.gatilhos === "object" ? data.gatilhos : Object.fromEntries(FABRICA.map((k) => [k, {}]))) as Record<string, Partial<Gatilho>>;
   const gatilhos: Record<string, Gatilho> = {};
-  for (const [k, d] of Object.entries(DEF)) gatilhos[k] = { ...d.padrao, ...(g[k] ?? {}), canais: { ...d.padrao.canais, ...(g[k]?.canais ?? {}) } };
+  for (const [k, x] of Object.entries(g)) {
+    const tipo = tipoDe(k, x); if (!tipo || !idValido(k)) continue;
+    const d = DEF[tipo];
+    gatilhos[k] = { ...d.padrao, ...(x ?? {}), tipo, nome: texto(x?.nome, 60), canais: { ...d.padrao.canais, ...(x?.canais ?? {}) } };
+  }
   return { envio_ligado: data?.envio_ligado === true, email_ligado: data?.email_ligado === true, intervalo_dias: data?.intervalo_dias ?? 3, gatilhos, atualizado_em: data?.atualizado_em ?? null, atualizado_por: data?.atualizado_por ?? null };
 }
 
-function validarGatilhos(entrada: unknown): Record<string, Gatilho> | string {
+type FalhaGatilho = { mensagem: string; gatilho: string };
+function validarGatilhos(entrada: unknown): Record<string, Gatilho> | string | FalhaGatilho {
   const g = (entrada ?? {}) as Record<string, Record<string, unknown>>;
+  if (typeof g !== "object" || Array.isArray(g)) return "Gatilhos inválidos.";
+  const entradas = Object.entries(g);
+  if (entradas.length > MAX_GATILHOS) return `No máximo ${MAX_GATILHOS} gatilhos.`;
   const saida: Record<string, Gatilho> = {};
-  for (const [k, d] of Object.entries(DEF)) {
-    const x = g[k] ?? {};
+  for (const [k, x0] of entradas) {
+    const x = (x0 ?? {}) as Record<string, unknown>;
+    const tipo = tipoDe(k, x);
+    if (!tipo || !idValido(k)) return "Tipo de gatilho desconhecido. Recarregue a página e tente de novo.";
+    const d = DEF[tipo]; const nome = texto(x.nome, 60); const rot = nome || d.rotulo;
     const espera = Number(x.espera);
-    if (!Number.isInteger(espera) || espera < d.min || espera > d.max) return `${d.rotulo}: o prazo vai de ${d.min} a ${d.max} ${d.unidade}.`;
+    if (!Number.isInteger(espera) || espera < d.min || espera > d.max) return { mensagem: `${rot}: o prazo vai de ${d.min} a ${d.max} ${d.unidade}.`, gatilho: k };
     const t = texto(x.texto, 700);
-    if (t.length < 10) return `${d.rotulo}: escreva a mensagem.`;
+    if (t.length < 10) return { mensagem: `${rot}: escreva a mensagem.`, gatilho: k };
     const modelo = texto(x.modelo, 80);
-    if (modelo && !/^[a-z0-9_]{1,80}$/.test(modelo)) return `${d.rotulo}: o nome do modelo usa só letras minúsculas, números e _ (como está aprovado na Meta).`;
+    if (modelo && !/^[a-z0-9_]{1,80}$/.test(modelo)) return { mensagem: `${rot}: o nome do modelo usa só letras minúsculas, números e _ (como está aprovado na Meta).`, gatilho: k };
     const cx = (x.canais ?? {}) as Record<string, unknown>;
     const canais = { whatsapp: cx.whatsapp === true, email: cx.email === true };
-    if (x.ativo === true && !canais.whatsapp && !canais.email) return `${d.rotulo}: escolha WhatsApp, e-mail ou os dois.`;
+    if (x.ativo === true && !canais.whatsapp && !canais.email) return { mensagem: `${rot}: escolha WhatsApp, e-mail ou os dois.`, gatilho: k };
     const assunto = texto(x.assunto, 120); const emailTexto = texto(x.email_texto, 2000);
-    if (canais.email && assunto.length < 3) return `${d.rotulo}: escreva o assunto do e-mail.`;
-    if (canais.email && emailTexto.length < 10) return `${d.rotulo}: escreva o texto do e-mail.`;
-    saida[k] = { ativo: x.ativo === true, espera, modelo, texto: t, canais, assunto, email_texto: emailTexto };
+    if (canais.email && assunto.length < 3) return { mensagem: `${rot}: escreva o assunto do e-mail.`, gatilho: k };
+    if (canais.email && emailTexto.length < 10) return { mensagem: `${rot}: escreva o texto do e-mail.`, gatilho: k };
+    saida[k] = { tipo, nome, ativo: x.ativo === true, espera, modelo, texto: t, canais, assunto, email_texto: emailTexto };
   }
   return saida;
 }
@@ -227,32 +268,52 @@ async function candidatos(cfg: Awaited<ReturnType<typeof lerConfig>>): Promise<C
     if (fone || email) lista.push({ gatilho, ref, empresa: texto(c.fantasia || c.razao_social, 200), nome: primeiroNome(c.responsavel) || texto(c.fantasia || c.razao_social, 60), fone, email,
       comprador: Number.isSafeInteger(Number(c.codigo_g360)) && Number(c.codigo_g360) > 0 ? Number(c.codigo_g360) : null, itens });
   };
-  const g = cfg.gatilhos;
+  for (const [id, gt] of Object.entries(cfg.gatilhos)) {
+    if (!gt.ativo) continue;
+    await candidatosDo(id, gt, add);
+  }
+  return lista;
+}
 
-  if (g.cadastro_sem_senha.ativo) {
+type Add = (gatilho: string, ref: string, c: { codigo_g360?: number | null; razao_social?: string | null; fantasia?: string | null; responsavel?: string | null; whats?: string | null; email?: string | null }, itens?: Item[]) => void;
+/** Pedidos do portal por cliente (último ano), em ordem de data. */
+async function pedidosPorCliente(): Promise<Map<number, string[]>> {
+  const { data, error } = await admin.from("portal_eventos").select("comprador_codigo, criado_em").eq("loja", LOJA).eq("tipo", "pedido")
+    .gte("criado_em", horasAtras(24 * 365)).order("criado_em", { ascending: true }).limit(10000);
+  if (error) throw error;
+  const m = new Map<number, string[]>();
+  for (const e of data ?? []) { const c = Number(e.comprador_codigo); if (!Number.isSafeInteger(c)) continue; const l = m.get(c) ?? []; l.push(e.criado_em as string); m.set(c, l); }
+  return m;
+}
+
+async function candidatosDo(id: string, gt: Gatilho, add: Add) {
+  const espera = gt.espera;
+  if (gt.tipo === "cadastro_sem_senha") {
     const { data, error } = await admin.from("portal_cadastros").select("id, codigo_g360, razao_social, fantasia, responsavel, whats, email")
       .eq("loja", LOJA).eq("aceita_whatsapp", true).eq("status", "aprovado").not("codigo_g360", "is", null)
-      .lte("criado_em", horasAtras(g.cadastro_sem_senha.espera)).gte("criado_em", horasAtras(24 * 7)).limit(500);
+      .lte("criado_em", horasAtras(espera)).gte("criado_em", horasAtras(24 * 7)).limit(500);
     if (error) throw error;
     const cods = (data ?? []).map((c) => c.codigo_g360 as number);
     const { data: ac, error: e2 } = cods.length ? await admin.from("portal_acessos").select("comprador_codigo").eq("loja", LOJA).in("comprador_codigo", cods) : { data: [], error: null };
     if (e2) throw e2;
     const entrou = new Set((ac ?? []).map((a) => a.comprador_codigo));
-    for (const c of data ?? []) if (!entrou.has(c.codigo_g360)) add("cadastro_sem_senha", `cad:${c.id}`, c);
+    for (const c of data ?? []) if (!entrou.has(c.codigo_g360)) add(id, id === "cadastro_sem_senha" ? `cad:${c.id}` : `${id}:${c.id}`, c);
+    return;
   }
 
-  if (g.sem_primeira_compra.ativo) {
+  if (gt.tipo === "sem_primeira_compra") {
     const { data, error } = await admin.from("portal_acessos").select("comprador_codigo")
-      .eq("loja", LOJA).lte("primeiro_em", horasAtras(24 * g.sem_primeira_compra.espera)).gte("primeiro_em", horasAtras(24 * 60)).limit(500);
+      .eq("loja", LOJA).lte("primeiro_em", horasAtras(24 * espera)).gte("primeiro_em", horasAtras(24 * 60)).limit(500);
     if (error) throw error;
     const cods = (data ?? []).map((a) => a.comprador_codigo as number);
     const [cads, compraram] = await Promise.all([cadastrosComAceite(cods), compradoresComPedido(cods)]);
-    for (const cod of cods) { const c = cads.get(cod); if (c && !compraram.has(cod)) add("sem_primeira_compra", `cli:${cod}`, c); }
+    for (const cod of cods) { const c = cads.get(cod); if (c && !compraram.has(cod)) add(id, id === "sem_primeira_compra" ? `cli:${cod}` : `${id}:${cod}`, c); }
+    return;
   }
 
-  if (g.carrinho_abandonado.ativo) {
+  if (gt.tipo === "carrinho_abandonado") {
     const { data, error } = await admin.from("portal_carrinhos").select("comprador_codigo, linhas, atualizado_em")
-      .eq("loja", LOJA).lte("atualizado_em", horasAtras(g.carrinho_abandonado.espera)).gte("atualizado_em", horasAtras(72)).limit(500);
+      .eq("loja", LOJA).lte("atualizado_em", horasAtras(espera)).gte("atualizado_em", horasAtras(72)).limit(500);
     if (error) throw error;
     const cheios = (data ?? []).filter((c) => Array.isArray(c.linhas) && c.linhas.length > 0);
     const cods = cheios.map((c) => c.comprador_codigo as number);
@@ -260,10 +321,38 @@ async function candidatos(cfg: Awaited<ReturnType<typeof lerConfig>>): Promise<C
     const [cads, compraram] = await Promise.all([cadastrosComAceite(cods), compradoresComPedido(cods, desde)]);
     for (const c of cheios) {
       const cad = cads.get(c.comprador_codigo);
-      if (cad && !compraram.has(c.comprador_codigo)) add("carrinho_abandonado", `car:${c.comprador_codigo}:${Date.parse(c.atualizado_em)}`, cad, itensDoCarrinho(c.linhas));
+      if (cad && !compraram.has(c.comprador_codigo)) add(id, `${id === "carrinho_abandonado" ? "car" : id}:${c.comprador_codigo}:${Date.parse(c.atualizado_em)}`, cad, itensDoCarrinho(c.linhas));
     }
+    return;
   }
-  return lista;
+
+  // Já comprou e parou: último pedido há mais de X dias (e até X + 30, para não alcançar gente parada há muito tempo).
+  // Uma mensagem por último pedido: quando o cliente compra de novo, o contador recomeça.
+  if (gt.tipo === "sem_comprar") {
+    const ped = await pedidosPorCliente();
+    const de = Date.now() - (espera + 30) * 86_400_000; const ate = Date.now() - espera * 86_400_000;
+    const alvos = [...ped.entries()].map(([cod, l]) => [cod, l[l.length - 1]] as const).filter(([, ult]) => { const t = Date.parse(ult); return t <= ate && t >= de; });
+    const cads = await cadastrosComAceite(alvos.map(([c]) => c));
+    for (const [cod, ult] of alvos) { const c = cads.get(cod); if (c) add(id, `${id}:${cod}:${ult.slice(0, 10)}`, c); }
+    return;
+  }
+
+  // Recompra: 2 pedidos ou mais; intervalo médio entre eles (mínimo 3 dias); sai depois de último + média + folga,
+  // e até 14 dias depois disso. Uma mensagem por último pedido.
+  if (gt.tipo === "recompra") {
+    const ped = await pedidosPorCliente();
+    const agora = Date.now(); const alvos: Array<[number, string]> = [];
+    for (const [cod, l] of ped) {
+      if (l.length < 2) continue;
+      const pri = Date.parse(l[0]); const ult = Date.parse(l[l.length - 1]);
+      const media = (ult - pri) / (l.length - 1);
+      if (!(media >= 3 * 86_400_000)) continue;
+      const hora = ult + media + espera * 86_400_000;
+      if (agora >= hora && agora <= hora + 14 * 86_400_000) alvos.push([cod, l[l.length - 1]]);
+    }
+    const cads = await cadastrosComAceite(alvos.map(([c]) => c));
+    for (const [cod, ult] of alvos) { const c = cads.get(cod); if (c) add(id, `${id}:${cod}:${ult.slice(0, 10)}`, c); }
+  }
 }
 
 /** Itens do carrinho guardado (nome do portal, quantidade, unidade), sem preço: o preço é o do momento, no portal. */
@@ -707,12 +796,13 @@ Deno.serve(async (req) => {
     if (corpo.acao === "config_ler") {
       const cfg = await lerConfig();
       const { count } = await admin.from("portal_cadastros").select("id", { count: "exact", head: true }).eq("loja", LOJA).eq("aceita_whatsapp", true);
-      const definicoes = Object.fromEntries(Object.entries(DEF).map(([k, v]) => [k, { rotulo: v.rotulo, unidade: v.unidade, min: v.min, max: v.max }]));
-      return json(200, { dados: { ...cfg, definicoes, provedor_pronto: provedorPronto(), email_pronto: emailPronto(), remetente: REMETENTE, agenda_pronta: true, com_aceite: count ?? 0 } });
+      return json(200, { dados: { ...cfg, ...catalogo(cfg), provedor_pronto: provedorPronto(), email_pronto: emailPronto(), remetente: REMETENTE, agenda_pronta: true, com_aceite: count ?? 0 } });
     }
     if (corpo.acao === "config_salvar") {
-      const gatilhos = validarGatilhos(d.gatilhos);
-      if (typeof gatilhos === "string") return json(400, { mensagem: gatilhos });
+      const val = validarGatilhos(d.gatilhos);
+      if (typeof val === "string") return json(400, { mensagem: val });
+      if (typeof (val as FalhaGatilho).mensagem === "string") return json(400, val);
+      const gatilhos = val as Record<string, Gatilho>;
       const intervalo = Number(d.intervalo_dias);
       if (!Number.isInteger(intervalo) || intervalo < 1 || intervalo > 30) return json(400, { mensagem: "O intervalo entre mensagens vai de 1 a 30 dias." });
       const ligado = d.envio_ligado === true; const emailLigado = d.email_ligado === true;
@@ -720,17 +810,18 @@ Deno.serve(async (req) => {
       // WhatsApp de verdade: cada gatilho ligado com WhatsApp precisa de um modelo aprovado (fora das 24 horas a Meta só aceita modelo).
       if (ligado) {
         const semModelo = Object.entries(gatilhos).find(([, g]) => g.ativo && g.canais.whatsapp && !g.modelo);
-        if (semModelo) return json(400, { mensagem: `${DEF[semModelo[0]].rotulo}: escolha o modelo aprovado do WhatsApp (a Meta não entrega texto livre para quem não falou com vocês nas últimas 24 horas).` });
+        if (semModelo) return json(400, { mensagem: `${rotuloDe(semModelo[1])}: escolha o modelo aprovado do WhatsApp (a Meta não entrega texto livre para quem não falou com vocês nas últimas 24 horas).`, gatilho: semModelo[0] });
         try {
           const nomes = new Set((await modelosZaper(true)).map((m) => m.name));
           const errado = Object.entries(gatilhos).find(([, g]) => g.ativo && g.canais.whatsapp && !nomes.has(g.modelo));
-          if (errado) return json(400, { mensagem: `${DEF[errado[0]].rotulo}: o modelo "${errado[1].modelo}" não está aprovado na Zaper.` });
+          if (errado) return json(400, { mensagem: `${rotuloDe(errado[1])}: o modelo "${errado[1].modelo}" não está aprovado na Zaper.`, gatilho: errado[0] });
         } catch (e) { return json(400, { mensagem: (e as Error).message }); }
       }
       if (emailLigado && !emailPronto()) return json(400, { mensagem: "O envio de e-mail (Resend) não está configurado nos segredos." });
       const { error } = await admin.from("whatsapp_config").upsert({ loja: LOJA, envio_ligado: ligado, email_ligado: emailLigado, intervalo_dias: intervalo, gatilhos, atualizado_em: new Date().toISOString(), atualizado_por: op.nome }, { onConflict: "loja" });
       if (error) throw error;
-      return json(200, { dados: await lerConfig() });
+      const nova = await lerConfig();
+      return json(200, { dados: { ...nova, ...catalogo(nova) } });
     }
     if (corpo.acao === "rodar") return json(200, { dados: await rodar(d.simular === true) });
     if (corpo.acao === "modelos_listar") {

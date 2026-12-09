@@ -627,32 +627,46 @@ class Sim:
                 return res(200, {'mensagem': 'Pronto. Você não vai mais receber estes e-mails da Souza Ribeiro.'})
             if corpo.get('token') not in self.op_tokens: return res(401, {'mensagem': 'Sua sessão do painel terminou. Entre novamente.'})
             self.chamadas.append(('WPP', ac, sorted(d.keys())))
-            defs = {'cadastro_sem_senha': {'rotulo': 'Cadastrou e não criou a senha', 'unidade': 'horas', 'min': 1, 'max': 168},
-                    'sem_primeira_compra': {'rotulo': 'Entrou e ainda não comprou', 'unidade': 'dias', 'min': 1, 'max': 30},
-                    'carrinho_abandonado': {'rotulo': 'Deixou itens no carrinho', 'unidade': 'horas', 'min': 1, 'max': 72}}
-            cfg = self.__dict__.setdefault('wpp_cfg', {'envio_ligado': False, 'email_ligado': False, 'intervalo_dias': 3, 'gatilhos': {k: {'ativo': False, 'espera': v['min'] + 3, 'modelo': '', 'texto': 'Olá, {nome}! Mensagem de exemplo {portal}',
-                'canais': {'whatsapp': True, 'email': True}, 'assunto': '{nome}, assunto de exemplo', 'email_texto': 'Olá, {nome}!\n\nTexto de exemplo do e-mail.'} for k, v in defs.items()}})
+            tipos = {'cadastro_sem_senha': {'rotulo': 'Cadastrou e não criou a senha', 'descricao': 'Cadastro aprovado, sem entrar.', 'unidade': 'horas', 'min': 1, 'max': 168},
+                     'sem_primeira_compra': {'rotulo': 'Entrou e ainda não comprou', 'descricao': 'Entrou e não pediu.', 'unidade': 'dias', 'min': 1, 'max': 30},
+                     'carrinho_abandonado': {'rotulo': 'Deixou itens no carrinho', 'descricao': 'Carrinho sem pedido.', 'unidade': 'horas', 'min': 1, 'max': 72},
+                     'sem_comprar': {'rotulo': 'Já comprou e parou de comprar', 'descricao': 'X dias sem pedir de novo.', 'unidade': 'dias', 'min': 7, 'max': 180},
+                     'recompra': {'rotulo': 'Hora de repor (recompra)', 'descricao': 'Intervalo médio mais a folga.', 'unidade': 'dias', 'min': 0, 'max': 30}}
+            for k, v in tipos.items():
+                v['padrao'] = {'ativo': False, 'espera': v['min'] + 3, 'modelo': '', 'texto': 'Olá, {nome}! Mensagem de exemplo {portal}', 'canais': {'whatsapp': True, 'email': True},
+                               'assunto': '{nome}, assunto de exemplo', 'email_texto': 'Olá, {nome}!\n\nTexto de exemplo do e-mail.'}
+            cfg = self.__dict__.setdefault('wpp_cfg', {'envio_ligado': False, 'email_ligado': False, 'intervalo_dias': 3,
+                'gatilhos': {k: {**json.loads(json.dumps(tipos[k]['padrao'])), 'tipo': k, 'nome': ''} for k in ['cadastro_sem_senha', 'sem_primeira_compra', 'carrinho_abandonado']}})
+            def rot(k, g): return g.get('nome') or tipos.get(g.get('tipo') or k, {}).get('rotulo', 'Gatilho')
+            def catalogo():
+                defs = {k: {'tipo': g['tipo'], 'rotulo': rot(k, g), **{c: tipos[g['tipo']][c] for c in ('descricao', 'unidade', 'min', 'max')}} for k, g in cfg['gatilhos'].items()}
+                return {'definicoes': defs, 'tipos': tipos, 'max_gatilhos': 12}
             envios = self.__dict__.setdefault('wpp_envios', [])
             email_pronto = getattr(self, 'wpp_email_pronto', True)
             if ac == 'config_ler':
-                return res(200, {'dados': {**cfg, 'definicoes': defs, 'provedor_pronto': getattr(self, 'wpp_provedor', False), 'email_pronto': email_pronto, 'remetente': 'Souza Ribeiro <ofertas@example.invalid>', 'agenda_pronta': False,
+                return res(200, {'dados': {**cfg, **catalogo(), 'provedor_pronto': getattr(self, 'wpp_provedor', False), 'email_pronto': email_pronto, 'remetente': 'Souza Ribeiro <ofertas@example.invalid>', 'agenda_pronta': False,
                                            'com_aceite': sum(1 for c in self.cadastros if c.get('aceita_whatsapp') is True), 'atualizado_em': None, 'atualizado_por': None}})
             if ac == 'config_salvar':
                 if self.cenario.get('wpp_recusa_gatilho'): return res(400, {'mensagem': self.cenario['wpp_recusa_gatilho']})
-                for k, v in defs.items():
-                    g = (d.get('gatilhos') or {}).get(k) or {}
+                ent = d.get('gatilhos') or {}
+                if len(ent) > 12: return res(400, {'mensagem': 'No máximo 12 gatilhos.'})
+                for k, g in ent.items():
+                    t = g.get('tipo') or k
+                    if t not in tipos or not re.fullmatch(r'[a-z][a-z_]{2,29}(_[0-9]{1,3})?', k): return res(400, {'mensagem': 'Tipo de gatilho desconhecido. Recarregue a página e tente de novo.'})
+                    v = tipos[t]; r = g.get('nome') or v['rotulo']
                     if not isinstance(g.get('espera'), int) or not v['min'] <= g['espera'] <= v['max']:
-                        return res(400, {'mensagem': f"{v['rotulo']}: o prazo vai de {v['min']} a {v['max']} {v['unidade']}."})
+                        return res(400, {'mensagem': f"{r}: o prazo vai de {v['min']} a {v['max']} {v['unidade']}.", 'gatilho': k})
                     cx = g.get('canais') or {}
-                    if g.get('ativo') and not cx.get('whatsapp') and not cx.get('email'): return res(400, {'mensagem': f"{v['rotulo']}: escolha WhatsApp, e-mail ou os dois."})
-                    if cx.get('email') and len(str(g.get('assunto', '')).strip()) < 3: return res(400, {'mensagem': f"{v['rotulo']}: escreva o assunto do e-mail."})
+                    if g.get('ativo') and not cx.get('whatsapp') and not cx.get('email'): return res(400, {'mensagem': f"{r}: escolha WhatsApp, e-mail ou os dois."})
+                    if cx.get('email') and len(str(g.get('assunto', '')).strip()) < 3: return res(400, {'mensagem': f"{r}: escreva o assunto do e-mail."})
+                    g['tipo'] = t
                 if d.get('envio_ligado') and not getattr(self, 'wpp_provedor', False):
                     return res(400, {'mensagem': 'Cadastre a API do parceiro antes de ligar o WhatsApp. Até lá, ele roda em simulação.'})
                 if d.get('email_ligado') and not email_pronto: return res(400, {'mensagem': 'O envio de e-mail (Resend) não está configurado nos segredos.'})
-                cfg.update({'envio_ligado': d.get('envio_ligado') is True, 'email_ligado': d.get('email_ligado') is True, 'intervalo_dias': d.get('intervalo_dias'), 'gatilhos': d.get('gatilhos')})
-                return res(200, {'dados': cfg})
+                cfg.update({'envio_ligado': d.get('envio_ligado') is True, 'email_ligado': d.get('email_ligado') is True, 'intervalo_dias': d.get('intervalo_dias'), 'gatilhos': ent})
+                return res(200, {'dados': {**cfg, **catalogo()}})
             if ac == 'rodar':
-                g = cfg['gatilhos']['cadastro_sem_senha']; alvo = [c for c in self.cadastros if c.get('aceita_whatsapp') is True] if g['ativo'] else []
+                g = cfg['gatilhos'].get('cadastro_sem_senha') or {'ativo': False, 'canais': {}}; alvo = [c for c in self.cadastros if c.get('aceita_whatsapp') is True] if g['ativo'] else []
                 n = {'simulados': 0, 'enviados': 0}
                 for c in alvo:
                     if g['canais'].get('whatsapp') and c.get('whats'):
