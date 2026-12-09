@@ -11,6 +11,7 @@ export function capturarOrigemAnuncio() {
   try {
     if (location.pathname.startsWith('/definir-senha')) return;
     const q = new URLSearchParams(location.search);
+    guardarCliqueGoogle(q);
     const fbclid = q.get('fbclid');
     const utm = {}; ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'].forEach((k) => { const v = q.get(k); if (v) utm[k] = v.slice(0, 100); });
     if (!fbclid && !Object.keys(utm).length) return;
@@ -24,6 +25,27 @@ function lerOrigem() {
     const o = JSON.parse(localStorage.getItem(CHAVE) || 'null');
     if (!o || !(o.em > Date.now() - SETE_DIAS)) { localStorage.removeItem(CHAVE); return null; }
     return o;
+  } catch { return null; }
+}
+
+/* Clique do Google Ads (09/12/2026): gclid (ou gbraid/wbraid, no iPhone) guardado por 90 dias, a janela do Google.
+   Vai com os eventos para a função, que anota o cadastro e o pedido; o Google Ads busca essas conversões uma vez
+   por dia na função google-ads-conversoes (importação off-line). Sem script do Google na página. */
+const CHAVE_G = 'sr:gads:clique';
+const NOVENTA_DIAS = 90 * 86400_000;
+const ID_G = /^[A-Za-z0-9_-]{10,300}$/;
+function guardarCliqueGoogle(q) {
+  try {
+    const g = {}; ['gclid', 'gbraid', 'wbraid'].forEach((k) => { const v = q.get(k); if (v && ID_G.test(v)) g[k] = v; });
+    if (!Object.keys(g).length) return;
+    localStorage.setItem(CHAVE_G, JSON.stringify({ ...g, ts: Date.now() }));
+  } catch { /* sem armazenamento */ }
+}
+function lerCliqueGoogle() {
+  try {
+    const g = JSON.parse(localStorage.getItem(CHAVE_G) || 'null');
+    if (!g || !(g.ts > Date.now() - NOVENTA_DIAS)) { localStorage.removeItem(CHAVE_G); return null; }
+    return g;
   } catch { return null; }
 }
 
@@ -46,7 +68,8 @@ export function metaEvento(evento, dados = {}) {
     if (!URL_FN.startsWith('https://')) return;
     const o = lerOrigem();
     const ga = idGa();
-    const corpo = { evento, ...dados, url: location.origin + location.pathname, ...(o?.fbclid ? { origem: { fbclid: o.fbclid, ts: o.ts } } : {}), ...(ga ? { ga } : {}) };
+    const g = evento === 'pagina' ? null : lerCliqueGoogle();
+    const corpo = { evento, ...dados, url: location.origin + location.pathname, ...(o?.fbclid ? { origem: { fbclid: o.fbclid, ts: o.ts } } : {}), ...(ga ? { ga } : {}), ...(g ? { google: g } : {}) };
     if (evento === 'checkout') corpo.event_id = crypto.randomUUID?.() || String(Date.now());
     fetch(URL_FN, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo), keepalive: true }).catch(() => {});
   } catch { /* nunca atrapalha */ }

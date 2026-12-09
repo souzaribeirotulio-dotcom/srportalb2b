@@ -14,6 +14,8 @@
    Google Analytics 4 (04/12/2026): os mesmos eventos vão também ao GA4 pelo Measurement Protocol, sem tag na página
    (generate_lead, sign_up, begin_checkout, purchase e page_view), com o client_id que o portal guarda no próprio navegador e
    o user_id = hash do código do cliente. Segredos GA4_MEASUREMENT_ID e GA4_API_SECRET (sem eles, só o Meta).
+   Google Ads (09/12/2026): com o clique do anúncio (google: {gclid|gbraid|wbraid, ts}), cadastro e pedido ficam anotados
+   em google_ads_conversoes para a função google-ads-conversoes (importação off-line agendada no Google Ads).
    Segredos: META_PIXEL_ID, META_CAPI_TOKEN, META_TEST_EVENT_CODE (opcional, só nos testes),
    e os mesmos da painel-g360 (G360_BASE_URL, G360_LOJA, PORTAL_ORIGENS, SUPABASE_*).
    Responde sempre 204 ao navegador (a medição nunca atrapalha a compra).
@@ -77,6 +79,29 @@ function fbc(o: Origem | undefined): string | undefined {
   if (!/^[A-Za-z0-9_-]{10,500}$/.test(id) || !Number.isSafeInteger(ts) || ts < Date.now() - 90 * 86400_000 || ts > Date.now() + 60_000) return undefined;
   return `fb.1.${ts}.${id}`;
 }
+/* Google Ads (09/12/2026): o clique (gclid, ou gbraid/wbraid) vem do navegador. Cadastro e pedido de quem chegou
+   pelo anúncio ficam em google_ads_conversoes, e a função google-ads-conversoes entrega ao Google Ads (importação off-line).
+   Um cadastro por clique; um pedido por número de pedido. Só o clique e o valor do pedido: nada pessoal. */
+type CliqueG = { gclid?: string; gbraid?: string; wbraid?: string; ts: number };
+const ID_G = /^[A-Za-z0-9_-]{10,300}$/;
+function lerGoogle(o: unknown): CliqueG | null {
+  const g = (o ?? {}) as Record<string, unknown>;
+  const ts = Number(g.ts);
+  if (!Number.isSafeInteger(ts) || ts < Date.now() - 90 * 86400_000 || ts > Date.now() + 60_000) return null;
+  const r: CliqueG = { ts };
+  for (const k of ["gclid", "gbraid", "wbraid"] as const) if (typeof g[k] === "string" && ID_G.test(g[k] as string)) r[k] = g[k] as string;
+  return r.gclid || r.gbraid || r.wbraid ? r : null;
+}
+async function anotarGoogle(g: CliqueG | null, conversao: "cadastro" | "pedido", chave: string, valor?: number): Promise<void> {
+  if (!g) return;
+  const { error } = await admin.from("google_ads_conversoes").insert({
+    loja: LOJA, chave, conversao, gclid: g.gclid ?? null, gbraid: g.gbraid ?? null, wbraid: g.wbraid ?? null,
+    valor: valor ?? null, clique_em: new Date(g.ts).toISOString(),
+  });
+  if (error && error.code !== "23505") console.warn("meta-conversoes: Google Ads não anotou", conversao, error.code ?? "");
+}
+const idClique = (g: CliqueG) => (g.gclid ?? g.gbraid ?? g.wbraid ?? "").slice(0, 120);
+
 function urlLimpa(u: unknown, origem: string): string {
   try { const x = new URL(String(u)); if (x.origin === origem && !x.pathname.startsWith("/definir-senha")) return x.origin + x.pathname; } catch { /* */ }
   return origem + "/";
@@ -132,6 +157,7 @@ async function processar(c: Record<string, unknown>, req: Request, origem: strin
   const base_ev = { event_time: Math.floor(Date.now() / 1000), action_source: "website", event_source_url: urlLimpa(c.url, origem) };
   const token = typeof c.token === "string" && tokenComprador.test(c.token) ? c.token : "";
   const ga = lerGa(c, base_ev.event_source_url);
+  const gads = lerGoogle(c.google);
 
   // Só enquanto houver META_TEST_EVENT_CODE: um evento de teste para conferir o token e o pixel na aba "Testar eventos".
   if (evento === "teste") return TESTE ? enviarMeta({ ...base_ev, event_name: "PageView", event_id: `teste-${crypto.randomUUID()}`, user_data: user }) : 400;
@@ -165,6 +191,7 @@ async function processar(c: Record<string, unknown>, req: Request, origem: strin
     if (!data?.length) return 404;
     const h = await sha(`${LOJA}:doc:${doc}`);
     if (!(await primeiraVez(`lead:${h}`, "Lead"))) return 208;
+    if (gads) await anotarGoogle(gads, "cadastro", `cadastro:${idClique(gads)}`);
     return enviarTodos({ ...base_ev, event_name: "Lead", event_id: `lead-${h.slice(0, 32)}`, user_data: user }, ga, "generate_lead", { currency: "BRL", value: 0 });
   }
   if (!token) return 401;
@@ -178,6 +205,8 @@ async function processar(c: Record<string, unknown>, req: Request, origem: strin
     const { data: ac } = await admin.from("portal_acessos").select("primeiro_em").eq("loja", LOJA).eq("comprador_codigo", codigo).maybeSingle();
     if (ac?.primeiro_em && new Date(ac.primeiro_em).getTime() < Date.now() - 86400_000) return 208; // já entrava antes da medição
     if (!(await primeiraVez(`registro:${codigo}`, "CompleteRegistration"))) return 208;
+    // Cliente que já existia e entrou pela 1ª vez vindo do anúncio também conta como cadastro (um por clique).
+    if (gads) await anotarGoogle(gads, "cadastro", `cadastro:${idClique(gads)}`);
     return enviarTodos({ ...base_ev, event_name: "CompleteRegistration", event_id: `registro-${codigo}`, user_data: user }, ga, "sign_up", { method: "portal" });
   }
   if (evento === "checkout") {
@@ -195,6 +224,7 @@ async function processar(c: Record<string, unknown>, req: Request, origem: strin
     const total = String(p?.total ?? "");
     if (!/^\d+(\.\d+)?$/.test(total)) return 422;
     if (!(await primeiraVez(`compra:${pid}`, "Purchase"))) return 208;
+    if (gads) await anotarGoogle(gads, "pedido", `pedido:${pid}`, Number(total));
     const itens = Array.isArray(p?.itens) ? (p!.itens as Array<Record<string, unknown>>).slice(0, 100) : [];
     return enviarTodos({
       ...base_ev, event_name: "Purchase", event_id: `pedido-${pid}`, user_data: user,
