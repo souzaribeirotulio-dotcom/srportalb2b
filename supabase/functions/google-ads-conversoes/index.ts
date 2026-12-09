@@ -25,8 +25,6 @@ const LOJA = obrigatoria("G360_LOJA");
 const admin = createClient(obrigatoria("SUPABASE_URL"), JSON.parse(obrigatoria("SUPABASE_SECRET_KEYS")).default as string, {
   auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
 });
-const USUARIO = Deno.env.get("GADS_CSV_USUARIO")?.trim() ?? "";
-const SENHA = Deno.env.get("GADS_CSV_SENHA")?.trim() ?? "";
 const NOMES: Record<string, string> = {
   cadastro: Deno.env.get("GADS_NOME_CADASTRO")?.trim() || "Portal - Cadastro",
   pedido: Deno.env.get("GADS_NOME_PEDIDO")?.trim() || "Portal - Pedido",
@@ -40,14 +38,19 @@ async function igual(a: string, b: string): Promise<boolean> {
   return d === 0;
 }
 async function autorizado(req: Request): Promise<boolean> {
-  if (USUARIO.length < 3 || SENHA.length < 12) return false; // sem segredos fortes, fica fechado
+  // Lidos a cada acesso: um segredo novo vale na hora, sem esperar a função reiniciar.
+  const USUARIO = Deno.env.get("GADS_CSV_USUARIO")?.trim() ?? "";
+  const SENHA = Deno.env.get("GADS_CSV_SENHA")?.trim() ?? "";
+  if (USUARIO.length < 3 || SENHA.length < 12) { console.warn("google-ads-conversoes: segredos ausentes ou senha curta", USUARIO.length >= 3, SENHA.length >= 12); return false; }
   const h = req.headers.get("Authorization") ?? "";
   if (!h.startsWith("Basic ")) return false;
   let txt = "";
   try { txt = atob(h.slice(6).trim()); } catch { return false; }
   const i = txt.indexOf(":"); if (i < 0) return false;
   const [u, s] = [txt.slice(0, i), txt.slice(i + 1)];
-  return (await igual(u, USUARIO)) && (await igual(s, SENHA));
+  const ok = (await igual(u, USUARIO)) && (await igual(s, SENHA));
+  if (!ok) console.warn("google-ads-conversoes: usuário ou senha não conferem");
+  return ok;
 }
 
 /** Data e hora em Brasília, no formato aaaa-MM-dd HH:mm:ss que o Google pede. */
