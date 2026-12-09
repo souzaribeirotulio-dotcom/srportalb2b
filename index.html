@@ -124,6 +124,11 @@ main{max-width:1360px;margin:16px auto 50px;padding:0 22px;display:grid;grid-tem
 .prat-mais{grid-column:1/-1;font-size:20px;font-weight:800;margin:14px 0 0;padding-top:18px;border-top:1px solid var(--linha)}
 .prat-l{display:grid;grid-auto-flow:column;grid-auto-columns:224px;gap:14px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;padding-bottom:8px;scrollbar-width:thin}
 .prat-l>.card{scroll-snap-align:start;min-width:0}
+.prat-c{position:relative}
+.prat-seta{position:absolute;right:-4px;top:0;bottom:8px;width:56px;display:flex;align-items:center;justify-content:flex-end;padding-right:4px;background:linear-gradient(90deg,transparent,rgba(6,21,5,.92));pointer-events:none;transition:opacity .2s;border-radius:0 16px 16px 0}
+.prat-seta span{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--lima);color:#132c09;font-weight:900;font-size:18px;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.prat-c.fim .prat-seta{opacity:0}
+.prat-dica{display:none}
 .card{background:var(--card);border-radius:18px;border:1px solid var(--linha);overflow:hidden;display:flex;flex-direction:column;transition:transform .2s,border-color .2s,box-shadow .2s;position:relative}
 .card:hover{transform:translateY(-4px);border-color:rgba(178,224,74,.35);box-shadow:0 18px 40px rgba(0,0,0,.45),0 0 0 1px rgba(178,224,74,.08)}
 .img{margin:10px 10px 0;aspect-ratio:1/1;background:#fff;border-radius:13px;display:grid;place-items:center;position:relative;overflow:hidden;cursor:pointer}
@@ -473,7 +478,7 @@ textarea{resize:vertical}
  .hero{padding:22px 12px 2px}.hero h1{font-size:31px;letter-spacing:-1.2px}.hero p{font-size:13.5px;margin-top:10px}
  .bar{margin-top:16px;gap:8px}.bar .cnt{flex:1 1 100%}.bar select{flex:1;min-width:0}
  main{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:0 12px;margin-top:12px}
- .prat{padding:12px 10px 8px;border-radius:16px;margin:0 -2px 4px}.prat-l{grid-auto-columns:calc(50% - 5px);gap:10px}.prat-t h2,.prat-mais{font-size:17px}.prat-ic{width:32px;height:32px;font-size:17px}.prat-ver{padding:8px 12px;font-size:12px}
+ .prat{padding:12px 10px 8px;border-radius:16px;margin:0 -2px 4px}.prat-l{grid-auto-columns:41%;gap:10px}.prat-dica{display:inline}.prat-t h2,.prat-mais{font-size:17px}.prat-ic{width:32px;height:32px;font-size:17px}.prat-ver{padding:8px 12px;font-size:12px}
  .card{border-radius:15px}.card:hover{transform:none}.img{margin:7px 7px 0;border-radius:11px}
  .img img.i1,.img img.i2{inset:10px;width:calc(100% - 20px);height:calc(100% - 20px)}
  .cat{font-size:8.5px;padding:3px 6px;top:7px;left:7px}.eye{opacity:1;transform:none;width:30px;height:30px;top:6px;right:6px}.eye .ic{width:16px;height:16px}

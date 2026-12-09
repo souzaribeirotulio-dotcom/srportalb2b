@@ -38,6 +38,14 @@ with sync_playwright() as pw:
         # Pôr no carrinho direto da faixa.
         pg.locator('#grid .prat[aria-label="Limpeza"] .card .add').first.click(); pg.wait_for_timeout(400)
         checar(pg.evaluate("Number(document.querySelector('#cCount, .cart-count, [data-carrinho-n]')?.textContent || 0)") >= 1 or 'carrinho' in pg.inner_text('body').lower(), f'{largura}: não pôs no carrinho pela faixa')
+        # Celular: o 3º cartão aparece cortado (dá para ver que tem mais) e a seta some no fim.
+        if largura == 390:
+            vis = pg.evaluate("(() => { const l = document.querySelector('.prat-l'); const r = l.getBoundingClientRect(); return [...l.children].filter(c => { const b = c.getBoundingClientRect(); return b.left < r.right && b.right > r.left; }).length; })()")
+            checar(vis >= 3, f'390: só {vis} cartões visíveis, não dá para ver que tem mais')
+            checar(not pg.locator('.prat-c').first.evaluate('c => c.classList.contains("fim")'), '390: seta sumiu no começo')
+            pg.locator('.prat-l').first.evaluate('l => { l.scrollLeft = l.scrollWidth; }'); pg.wait_for_timeout(300)
+            checar(pg.locator('.prat-c').first.evaluate('c => c.classList.contains("fim")'), '390: seta não sumiu no fim')
+            pg.locator('.prat-l').first.evaluate('l => { l.scrollLeft = 0; }'); pg.wait_for_timeout(200)
         if largura == 390: pg.screenshot(path='/tmp/faixas390.png')
         else: pg.screenshot(path='/tmp/faixas1280.png')
         # Ver tudo: vai para o departamento, sem faixas.

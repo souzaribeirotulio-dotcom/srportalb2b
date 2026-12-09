@@ -701,10 +701,16 @@ async function mostrarPrateleiras(grid, meu) {
   if (!publico) for (const x of lista) for (const p of x.itens) if (!produtosDaTela.has(Number(p.id))) produtosDaTela.set(Number(p.id), p);
   const cartao = (p) => (publico ? htmlCartaoPublico(p) : htmlCartao(p, { naLista: ids ? ids.has(Number(p.id)) : null }));
   grid.insertAdjacentHTML('afterbegin', lista.map((x) => `<section class="prat" aria-label="${esc(x.dep)}">
-      <div class="prat-t"><h2><span class="prat-ic" aria-hidden="true">${ICONE_DEP[x.dep] || '🛒'}</span><span>${esc(x.dep)}<small>Departamento · ${x.itens.length} em destaque</small></span></h2><button type="button" class="prat-ver" data-prat-dep="${esc(x.dep)}" aria-label="Ver tudo de ${esc(x.dep)}">Ver tudo ›</button></div>
-      <div class="prat-l">${x.itens.map(cartao).join('')}</div>
+      <div class="prat-t"><h2><span class="prat-ic" aria-hidden="true">${ICONE_DEP[x.dep] || '🛒'}</span><span>${esc(x.dep)}<small>${x.itens.length} produtos<span class="prat-dica"> · arraste →</span></small></span></h2><button type="button" class="prat-ver" data-prat-dep="${esc(x.dep)}" aria-label="Ver tudo de ${esc(x.dep)}">Ver tudo ›</button></div>
+      <div class="prat-c"><div class="prat-l">${x.itens.map(cartao).join('')}</div><div class="prat-seta" aria-hidden="true"><span>›</span></div></div>
     </section>`).join('') + '<h2 class="prat-mais">Todos os produtos</h2>');
   if (publico) ligarTrocaFotos(grid); else ligarFotos(grid);
+  // Seta no canto direito enquanto houver mais produtos para o lado; some no fim da faixa.
+  grid.querySelectorAll('.prat-c').forEach((c) => {
+    const l = c.querySelector('.prat-l');
+    const ver = () => c.classList.toggle('fim', l.scrollLeft + l.clientWidth >= l.scrollWidth - 8);
+    l.addEventListener('scroll', ver, { passive: true }); ver();
+  });
 }
 function abrirDepartamentoDaFaixa(e) {
   const b = e.target.closest('[data-prat-dep]'); if (!b) return;
