@@ -159,7 +159,7 @@ function ligar() {
   if (!$('atKits')) v.insertAdjacentHTML('beforeend', '<div id="atKits" hidden><div class="panel" id="kitsPanel"></div></div>');
   // Remarketing (WhatsApp e e-mail): o botão só aparece com a permissão própria 'remarketing' (conferida também pela função).
   if (!abas.querySelector('[data-at="wpp"]') && abas.querySelector('[data-at="cfg"]')) abas.querySelector('[data-at="cfg"]').insertAdjacentHTML('beforebegin', '<button data-at="wpp" hidden>📣 Remarketing</button>');
-  if (!$('atWpp')) v.insertAdjacentHTML('beforeend', '<div id="atWpp" hidden><div class="panel" id="wppPanel"></div></div>');
+  if (!$('atWpp')) v.insertAdjacentHTML('beforeend', '<div id="atWpp" hidden><div class="panel" id="avisosPanel"></div><div class="panel" id="wppPanel"></div></div>');
   // Pedidos do WhatsApp (em teste): o botão só aparece para os usuários liberados na função /api/pedido-whatsapp.
   if (!abas.querySelector('[data-at="pzap"]') && abas.querySelector('[data-at="cfg"]')) abas.querySelector('[data-at="cfg"]').insertAdjacentHTML('beforebegin', '<button data-at="pzap" hidden>🟢 Pedidos do WhatsApp</button>');
   if (!$('atPzap')) v.insertAdjacentHTML('beforeend', '<div id="atPzap" hidden><div class="panel" id="pzapPanel"></div></div>');
@@ -540,6 +540,7 @@ function desenharAba() {
   else if (aba === 'ban') import('./adminbanners.js').then((m) => m.desenharBannersPainel($('banPanel'), { painel })).catch((e) => toast(e.message));
   else if (aba === 'pzap') import('./adminpedidoszap.js').then((m) => m.desenharPedidosZapPainel($('pzapPanel'), { token: () => op.token, painel, aoSessaoEncerrada: (e) => encerrarOperador(e.message) })).catch((e) => toast(e.message));
   else if (aba === 'wpp') import('./adminwhatsapp.js').then((m) => m.desenharWhatsappPainel($('wppPanel'), { token: op.token, aoEncerrar: encerrarOperador })).catch((e) => toast(e.message));
+  if (aba === 'wpp') import('./adminavisos.js').then((m) => m.desenharAvisos($('avisosPanel'), { token: op.token, aoEncerrar: encerrarOperador })).catch((e) => toast(e.message));
   else if (aba === 'kits') import('./adminkits.js').then((m) => m.desenharKitsPainel($('kitsPanel'), { token: () => op.token, aoSessaoEncerrada: (e) => encerrarOperador(e.message) })).catch((e) => toast(e.message));
   else if (aba === 'ofe') import('./adminofertas.js').then((m) => m.desenharOfertasPainel($('ofePanel'), { token: () => op.token, aoSessaoEncerrada: (e) => encerrarOperador(e.message) })).catch((e) => toast(e.message));
   else if (aba === 'intel') desenharInteligencia();

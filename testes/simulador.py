@@ -614,6 +614,32 @@ class Sim:
             self.chamadas.append(('PONTE', 'pedir_link', {'via': 'executivo-link'}, {'documento': v['documento']}))
             self.chamadas.append(('EXEC_LINK', v['id'], sorted(corpo.keys())))
             return rs(200, {'dados': {'link_em': em}, 'mensagem': 'Pedido enviado. Se o acesso do cliente estiver liberado no G360, ele recebe o link no e-mail do cadastro. O link vale 30 minutos e serve uma vez só.'})
+        if p == '/functions/v1/avisos-equipe':
+            # Avisos por e-mail para a equipe (cadastro novo, pedido novo).
+            corpo = json.loads(req.post_data or '{}')
+            res = lambda st, b: route.fulfill(status=st, headers=cab, content_type='application/json', body=json.dumps(b))
+            if corpo.get('token') not in self.op_tokens: return res(401, {'mensagem': 'Sua sessão do painel terminou. Entre novamente.'})
+            ac = corpo.get('acao'); d = corpo.get('dados') or {}
+            self.chamadas.append(('AVISOS', ac, sorted(d.keys())))
+            av = self.__dict__.setdefault('avisos', {'destinatarios': [], 'testes': []})
+            if ac == 'avisos_ler': return res(200, {'dados': {'destinatarios': av['destinatarios'], 'pronto': True, 'remetente': 'Portal <avisos@example.invalid>', 'ultimos': []}})
+            if ac == 'avisos_salvar':
+                ent = d.get('destinatarios')
+                if not isinstance(ent, list): return res(400, {'mensagem': 'Lista inválida.'})
+                if len(ent) > 10: return res(400, {'mensagem': 'No máximo 10 e-mails.'})
+                lista = []; vistos = set()
+                for i, x in enumerate(ent):
+                    e = str(x.get('email', '')).strip().lower()
+                    if not re.fullmatch(r'[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}', e): return res(400, {'mensagem': f'O e-mail da linha {i + 1} não é válido.', 'linha': i})
+                    if e in vistos: return res(400, {'mensagem': f'O e-mail da linha {i + 1} está repetido.', 'linha': i})
+                    vistos.add(e); lista.append({'email': e, 'cadastro': x.get('cadastro') is True, 'pedido': x.get('pedido') is True})
+                av['destinatarios'] = lista
+                return res(200, {'dados': {'destinatarios': lista}})
+            if ac == 'avisos_teste':
+                if not av['destinatarios']: return res(400, {'mensagem': 'Adicione um e-mail e salve antes de mandar o teste.'})
+                av['testes'].append([x['email'] for x in av['destinatarios']])
+                return res(200, {'mensagem': 'Teste enviado. Confira a caixa de entrada (e o spam).'})
+            return res(400, {'mensagem': 'Ação desconhecida.'})
         if p == '/functions/v1/whatsapp-g360':
             # Remarketing (WhatsApp e e-mail). WhatsApp sem a API do parceiro: simulação. E-mail: sim.wpp_email_pronto.
             corpo = json.loads(req.post_data or '{}')
