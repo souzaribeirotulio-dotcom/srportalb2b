@@ -6,7 +6,7 @@
    catálogo autenticado; ao sair, estes dados públicos voltam do zero.
    ===================================================================== */
 import { listarVitrine, listarMarcasVitrine, urlVitrine } from '../api/g360.js';
-import { carregarExibicao, apresentar, codigosDaCategoria, codigosDoFiltro, pesoCurva, oculto, categorias as categoriasPortal, codigosAtivosPublicos, esquecerAtivosPublicos, caminhoDoFiltro, departamentoPrincipal } from '../catalogo/exibicao.js';
+import { carregarExibicao, apresentar, codigosDaCategoria, codigosDoFiltro, pesoCurva, oculto, categorias as categoriasPortal, codigosAtivosPublicos, esquecerAtivosPublicos, caminhoDoFiltro, departamentoPrincipal, codigosDaInicial } from '../catalogo/exibicao.js';
 import { buscarLocal, variacoes, corrigirBusca, nomeBate, variacoesMedida } from '../catalogo/busca.js';
 import { esc } from './comum.js';
 
@@ -101,8 +101,10 @@ export async function resultadoPublico(filtros) {
   }
   if (set && !marca) {
     // Catálogo inteiro: pagina pela lista do que aparece no portal (mais vendidos primeiro).
-    const ordem = ativos.map((c, i) => ({ c, i, w: pesoCurva({ codigo: c }) })).sort((a, b) => a.w - b.w || a.i - b.i).map((x) => x.c);
-    const chaveA = `a|${filtros.pagina}`;
+    // Variada do dia (departamentos e tipos misturados, mais vendidos primeiro); o que não estiver na lista vai no fim.
+    const mix = (codigosDaInicial() || []).filter((c) => set.has(c)); const noMix = new Set(mix);
+    const ordem = [...mix, ...ativos.map((c, i) => ({ c, i, w: pesoCurva({ codigo: c }) })).filter((x) => !noMix.has(String(x.c))).sort((a, b) => a.w - b.w || a.i - b.i).map((x) => x.c)];
+    const chaveA = `a|${new Date().toLocaleDateString('sv-SE')}|${filtros.pagina}`;
     if (!cache.has(chaveA)) {
       const fatia = ordem.slice((filtros.pagina - 1) * POR_PAGINA, filtros.pagina * POR_PAGINA);
       const { dados } = fatia.length ? await listarVitrine({ codigos: fatia, limite: 50 }) : { dados: [] };

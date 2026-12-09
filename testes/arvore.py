@@ -44,7 +44,7 @@ with sync_playwright() as pw:
         # departamento → faixa de seções (sem a seção vazia)
         # barra: só ☰ Departamentos (sem atalhos nem cartões de destaque)
         pg.wait_for_selector('#cats .chip.deps')
-        checar(pg.locator('#cats .chip').count() == 1 and pg.locator('#destaques, .dest-card').count() == 0, 'barra com mais que o Departamentos')
+        checar(pg.locator('#cats .chip:not(.ofe)').count() == 1 and pg.locator('#destaques, .dest-card').count() == 0, 'barra com mais que o Departamentos')
         ir_dep(pg, 'Limpeza')
         if largura < 1000: pg.click('#depFiltrar'); pg.wait_for_selector('#mSecs')
         sub = ' '.join(pg.inner_text('#mSecs' if largura < 1000 else '#depLado').split())

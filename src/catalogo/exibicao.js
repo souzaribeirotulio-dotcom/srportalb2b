@@ -353,6 +353,37 @@ export function produtosDaCategoria(cat) {
 }
 
 /** Códigos do filtro atual do catálogo: linha > seção > departamento. */
+/* Página inicial variada (09/12/2026): em vez de A, B, C… do catálogo inteiro, mistura os departamentos e os tipos.
+   Mais vendidos primeiro (curva A), no máximo um de cada tipo por rodada, sem dois do mesmo departamento seguidos.
+   A ordem muda a cada dia (sorteio com a data), mas é a mesma o dia todo para todos (página 2 continua da 1). */
+let cacheInicial = null;
+function sorteio(t) { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+export function codigosDaInicial(departamento = '') {
+  const dia = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  const filtrar = (l) => (departamento ? l.filter((c) => estado.porCodigo.get(c)?.categoria === departamento) : l);
+  if (cacheInicial && cacheInicial.dia === dia && cacheInicial.n === estado.porCodigo.size) return filtrar(cacheInicial.lista);
+  const cats = categorias(); const regs = [];
+  for (const r of estado.porCodigo.values()) if (!r.oculto && !ocultoDoExecutivo(r) && cats.includes(r.categoria)) regs.push(r);
+  if (!regs.length) return null;
+  const peso = (r) => ({ A: 0, B: 1, C: 2 }[r.curva || ''] ?? 3);
+  const h = new Map(regs.map((r) => [r, sorteio(`${dia}|${r.codigo}`)]));
+  // Posição de cada produto dentro do seu tipo (ex.: o 1º detergente, o 2º detergente…).
+  const tipos = new Map();
+  for (const r of regs) { const k = chaveDoTipo(r, null); const t = `${r.categoria}|${k[0]}|${k[1]}`; (tipos.get(t) ?? tipos.set(t, []).get(t)).push(r); }
+  const rodada = new Map();
+  for (const l of tipos.values()) l.sort((a, b) => peso(a) - peso(b) || h.get(a) - h.get(b)).forEach((r, i) => rodada.set(r, i));
+  const fila = regs.sort((a, b) => peso(a) - peso(b) || rodada.get(a) - rodada.get(b) || h.get(a) - h.get(b));
+  // "Outros" fica para o fim de cada faixa; nenhum departamento duas vezes seguidas (olha até 12 à frente).
+  const out = []; let ultimo = '';
+  while (fila.length) {
+    let i = fila.findIndex((r, j) => j < 12 && r.categoria !== ultimo && r.categoria !== 'Outros');
+    if (i < 0) i = 0;
+    const [r] = fila.splice(i, 1); out.push(String(r.codigo)); ultimo = r.categoria;
+  }
+  cacheInicial = { dia, n: estado.porCodigo.size, lista: out };
+  return filtrar(out);
+}
+
 export function codigosDoFiltro(f) {
   if (f?.secao && secaoPorId(f.secao)) return codigosDaSecao(f.secao);
   return f?.grupo ? codigosDoDepartamento(f.grupo) : null;

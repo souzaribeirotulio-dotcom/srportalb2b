@@ -9,10 +9,10 @@ import { carregarOcultosComprador, carregarOcultosVisitante } from '../estado/oc
 import Decimal from 'decimal.js';
 import { registrarBusca, registrarAcesso, limparEventosSessao } from '../estado/eventos.js';
 import { desenho } from './desenhos.js';
-import { carregarExibicao, categorias as categoriasPortal, codigosDaCategoria, codigosDoFiltro, secoesDe, caminhoDoFiltro, secaoPorId, codigosDaSecao, filtroDoEndereco, enderecoDoFiltro, apresentar, pesoCurva, compararPorTipo, oculto, soEstoque, abaixoDoMinimo, estoqueMinimoAtual, codigosAtivosPublicos, departamentoPrincipal } from '../catalogo/exibicao.js';
+import { carregarExibicao, categorias as categoriasPortal, codigosDaCategoria, codigosDoFiltro, secoesDe, caminhoDoFiltro, secaoPorId, codigosDaSecao, filtroDoEndereco, enderecoDoFiltro, apresentar, pesoCurva, compararPorTipo, oculto, soEstoque, abaixoDoMinimo, estoqueMinimoAtual, codigosAtivosPublicos, departamentoPrincipal, codigosDaInicial } from '../catalogo/exibicao.js';
 
 import { buscarLocal, temEstoque, variacoes, corrigirBusca, nomeBate, variacoesMedida } from '../catalogo/busca.js';
-import { listarProdutos, buscarProdutos, listarMarcas, produtosPorIds } from '../api/g360.js';
+import { listarProdutos, buscarProdutos, listarMarcas, produtosPorIds, listarVitrine } from '../api/g360.js';
 import { listarPromocoes } from '../api/promocoes.js';
 import { lerOfertasGuardadas, gravarOfertasGuardadas } from '../estado/ofertas-nuvem.js';
 import { sessao, entrar, sair, trocarSenha, vinculoEmAndamento } from '../estado/sessao.js';
@@ -145,6 +145,7 @@ function montar() {
   $('cats').addEventListener('click', (e) => { if (e.target.closest('[data-deps]')) abrirDepartamentos(); else if (e.target.closest('[data-ofe]')) ctx.ir('/ofertas'); });
 
   $('grid').addEventListener('click', cliqueCartao);
+  $('grid').addEventListener('click', abrirDepartamentoDaFaixa);
   ligarDetalhe();
   iniciarSouzinha({
     ir: (c) => ctx.ir(c),
@@ -580,7 +581,8 @@ function ordenar(lista, posicao) {
 const PAGINA_MS = 60_000;
 const paginasPedidas = new Map(); // chave → { pr, t }
 function blocosDoFiltro() {
-  const codigos = codigosDoFiltro(filtros);
+  // Página inicial sem marca, na ordem padrão: a lista variada do dia (departamentos e tipos misturados).
+  const codigos = codigosDoFiltro(filtros) ?? (!filtros.marca && $('ord').value === 'nome' ? codigosDaInicial() : null);
   return { codigos, blocos: codigos ? Array.from({ length: Math.ceil(codigos.length / 50) }, (_, i) => codigos.slice(i * 50, i * 50 + 50)) : [null] };
 }
 function pedirPagina(blocos, bloco, pagina) {
@@ -651,6 +653,65 @@ async function resultadoVitrine() {
   vitrine.fixos = Math.max(vitrine.fixos, Math.min(vitrine.itens.length, ini + POR_PAGINA));
   const temMais = !vitrine.fim || vitrine.itens.length > ini + POR_PAGINA;
   return { itens, total: vitrine.itens.length, temMais, aindaLendo: !vitrine.fim, paginas: temMais ? filtros.pagina + 1 : filtros.pagina };
+}
+
+/* ---------- faixas da página inicial (09/12/2026) ----------
+   5 departamentos com 12 produtos cada (rolagem para o lado) e "Ver tudo" para o departamento.
+   Limpeza sempre primeiro; os outros 4 mudam a cada dia. Só produto com estoque (visitante: os da lista do portal).
+   Os produtos vêm da lista variada do dia (mais vendidos primeiro, tipos misturados). */
+const PRAT_DEPS = 5; const PRAT_ITENS = 12; const PRAT_MS = 180_000;
+const ICONE_DEP = { Limpeza: '🧽', 'Coleta de Resíduos': '🗑️', Descartáveis: '🥤', Embalagens: '📦', 'Copa & Alimentos': '☕', Higiene: '🧴', 'Utensílios & EPI': '🧤', Papelaria: '📎' };
+let prateleiras = null; // { chave, t, pr }
+function departamentosDoDia() {
+  const cats = categoriasPortal().filter((c) => c !== 'Outros');
+  const resto = cats.filter((c) => c !== 'Limpeza');
+  const dia = Number(new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }).replaceAll('-', ''));
+  const k = resto.length ? dia % resto.length : 0;
+  return [...(cats.includes('Limpeza') ? ['Limpeza'] : []), ...resto.slice(k), ...resto.slice(0, k)].slice(0, PRAT_DEPS);
+}
+const naInicial = () => !modoOfertas && !filtros.q && !filtros.grupo && !filtros.marca && filtros.pagina === 1 && $('ord').value === 'nome';
+function carregarPrateleiras() {
+  const publico = !sessao.ativa; const deps = departamentosDoDia();
+  const chave = `${publico ? 'pub' : sessao.token}|${deps.join(',')}`;
+  if (prateleiras?.chave === chave && Date.now() - prateleiras.t < PRAT_MS) return prateleiras.pr;
+  const pr = (async () => {
+    const ativos = await codigosAtivosPublicos(); const set = ativos ? new Set(ativos) : null;
+    return Promise.all(deps.map(async (dep) => {
+      try {
+        const cods = (codigosDaInicial(dep) || []).filter((c) => !set || set.has(c)).slice(0, publico ? 24 : 36);
+        if (!cods.length) return { dep, itens: [] };
+        const { dados } = publico ? await listarVitrine({ codigos: cods, limite: 50 }) : await buscarProdutos(sessao.token, { codigos: cods, limite: 50 });
+        const pos = new Map(cods.map((c, i) => [String(c), i]));
+        const itens = (dados || []).map(apresentar).filter((p) => !oculto(p) && (publico || (temEstoque(p) && !abaixoDoMinimo(p))))
+          .sort((a, b) => (pos.get(String(a.codigo)) ?? 999) - (pos.get(String(b.codigo)) ?? 999)).slice(0, PRAT_ITENS);
+        return { dep, itens };
+      } catch { return { dep, itens: [] }; }
+    }));
+  })();
+  pr.catch(() => { prateleiras = null; });
+  prateleiras = { chave, t: Date.now(), pr };
+  return pr;
+}
+/** Põe as faixas no começo da grade (depois que os produtos da lista já apareceram, para não atrasar a tela). */
+async function mostrarPrateleiras(grid, meu) {
+  if (!naInicial()) return;
+  const lista = (await carregarPrateleiras()).filter((x) => x.itens.length >= 4);
+  if (meu !== buscaN || !naInicial() || !lista.length || grid.querySelector('.prat')) return;
+  const publico = !sessao.ativa; const ids = idsCarregados();
+  if (!publico) for (const x of lista) for (const p of x.itens) if (!produtosDaTela.has(Number(p.id))) produtosDaTela.set(Number(p.id), p);
+  const cartao = (p) => (publico ? htmlCartaoPublico(p) : htmlCartao(p, { naLista: ids ? ids.has(Number(p.id)) : null }));
+  grid.insertAdjacentHTML('afterbegin', lista.map((x) => `<section class="prat" aria-label="${esc(x.dep)}">
+      <div class="prat-t"><h2><span class="prat-ic" aria-hidden="true">${ICONE_DEP[x.dep] || '🛒'}</span><span>${esc(x.dep)}<small>Departamento · ${x.itens.length} em destaque</small></span></h2><button type="button" class="prat-ver" data-prat-dep="${esc(x.dep)}" aria-label="Ver tudo de ${esc(x.dep)}">Ver tudo ›</button></div>
+      <div class="prat-l">${x.itens.map(cartao).join('')}</div>
+    </section>`).join('') + '<h2 class="prat-mais">Todos os produtos</h2>');
+  if (publico) ligarTrocaFotos(grid); else ligarFotos(grid);
+}
+function abrirDepartamentoDaFaixa(e) {
+  const b = e.target.closest('[data-prat-dep]'); if (!b) return;
+  filtros.grupo = b.dataset.pratDep; filtros.secao = ''; filtros.q = ''; filtros.pagina = 1;
+  const q = $('q'); if (q) q.value = '';
+  marcarEndereco(); desenharChips(); desenharCatalogo();
+  document.querySelector('.bar')?.scrollIntoView({ behavior: 'smooth' });
 }
 
 /* A lista do que aparece no portal (visitante e filtros do painel) é gravada pelo painel,
@@ -786,6 +847,7 @@ async function desenharCatalogoPublico(grid, pag) {
     grid.innerHTML = r.itens.length ? r.itens.map(htmlCartaoPublico).join('')
       : `<div class="empty">${filtros.q ? `Nada encontrado para “${esc(filtros.q)}”. Tente outra palavra ou o código do produto.` : 'Nenhum produto nesta seleção.'}</div>`;
     ligarTrocaFotos(grid);
+    if (r.itens.length) mostrarPrateleiras(grid, meu).catch(() => {});
     if (r.paginas > 1) {
       pag.innerHTML = `<button type="button" class="tool" id="gAnt" ${filtros.pagina <= 1 ? 'disabled' : ''}>‹ Anterior</button><span>Página <b>${filtros.pagina}</b> de ${r.paginas}</span><button type="button" class="tool" id="gProx" ${filtros.pagina >= r.paginas ? 'disabled' : ''}>Próxima ›</button>`;
       const mudar = (d) => { filtros.pagina += d; desenharCatalogo(); document.querySelector('.bar')?.scrollIntoView({ behavior: 'smooth' }); };
@@ -1084,6 +1146,7 @@ export async function desenharCatalogo() {
       : `<div class="empty">${filtros.q ? `Nada encontrado para “${esc(filtros.q)}”. Tente outra palavra, o código do produto ou menos palavras.` : 'Nenhum produto com estoque nesta seleção.'}${filtros.q || filtros.grupo || filtros.marca ? '<br><button type="button" class="tool" id="gLimpar" style="margin-top:12px">Limpar busca e filtros</button>' : ''}</div>`;
     $('gLimpar')?.addEventListener('click', () => { limparLoja(); desenharChips(); $('marca').value = ''; desenharCatalogo(); });
     ligarFotos(grid);
+    if (dados.length) mostrarPrateleiras(grid, meu).catch(() => {});
     const paginas = r.paginas;
     if (paginas > 1 || r.temMais) {
       pag.innerHTML = `<button type="button" class="tool" id="gAnt" ${filtros.pagina <= 1 ? 'disabled' : ''}>‹ Anterior</button>
