@@ -638,6 +638,7 @@ class Sim:
                 return res(200, {'dados': {**cfg, 'definicoes': defs, 'provedor_pronto': getattr(self, 'wpp_provedor', False), 'email_pronto': email_pronto, 'remetente': 'Souza Ribeiro <ofertas@example.invalid>', 'agenda_pronta': False,
                                            'com_aceite': sum(1 for c in self.cadastros if c.get('aceita_whatsapp') is True), 'atualizado_em': None, 'atualizado_por': None}})
             if ac == 'config_salvar':
+                if self.cenario.get('wpp_recusa_gatilho'): return res(400, {'mensagem': self.cenario['wpp_recusa_gatilho']})
                 for k, v in defs.items():
                     g = (d.get('gatilhos') or {}).get(k) or {}
                     if not isinstance(g.get('espera'), int) or not v['min'] <= g['espera'] <= v['max']:

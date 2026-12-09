@@ -18,7 +18,7 @@ const novaCampanha = () => (crypto.randomUUID?.() || `${Date.now()}-${Math.rando
 let rascunho = null;
 
 export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
-  let cfg = null; let envios = null; let saidas = null; let erro = ''; let ultimaRodada = null;
+  let cfg = null; let envios = null; let saidas = null; let erro = ''; let ultimaRodada = null; let erroGatilho = '';
   let res = null; let resDias = 30; let resErro = '';
   let modelos = null; let modelosErro = ''; // modelos do WhatsApp aprovados pela Meta (Zaper)
   // Envio manual: o rascunho fica no módulo, para não se perder quando a aba é desenhada de novo.
@@ -90,6 +90,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
     const g = cfg.gatilhos[k]; const d = cfg.definicoes[k]; const cx = g.canais || {};
     return `<div class="wpp-g${g.ativo ? ' on' : ''}" data-g="${esc(k)}">
       <label class="wpp-liga"><input type="checkbox" data-ativo ${g.ativo ? 'checked' : ''}> <b>${esc(d.rotulo)}</b></label>
+      ${erroGatilho === k && erro ? `<div class="okmsg bad" style="margin:6px 0">${esc(erro)}</div>` : ''}
       <div class="row wpp-canais" style="gap:14px;flex-wrap:wrap">
         <label class="wpp-liga"><input type="checkbox" data-canal="whatsapp" ${cx.whatsapp ? 'checked' : ''}> 💬 WhatsApp</label>
         <label class="wpp-liga"><input type="checkbox" data-canal="email" ${cx.email ? 'checked' : ''}> ✉️ E-mail</label>
@@ -141,6 +142,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
           <label class="wpp-liga"><input type="checkbox" id="wpLig" ${cfg.envio_ligado ? 'checked' : ''} ${cfg.provedor_pronto ? '' : 'disabled'}> <b>💬 WhatsApp ligado</b> ${cfg.provedor_pronto ? '' : '<small class="hint">(depende da chave da Zaper)</small>'}</label>
         </div>
       </div>
+      ${erro ? `<div class="okmsg bad" id="wpErroSalvar" style="margin-top:12px">${esc(erro)}</div>` : ''}
       <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px">
         <button class="btn pri" id="wpSalvar" type="button">Salvar</button>
         <button class="tool" id="wpSim" type="button">🧪 Simular agora</button>
@@ -202,11 +204,25 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
       });
       return { gatilhos, intervalo_dias: Number(alvo.querySelector('#wpInt').value), envio_ligado: alvo.querySelector('#wpLig').checked, email_ligado: alvo.querySelector('#wpLigEmail').checked };
     };
+    // Recusa ao salvar (09/12/2026): o que foi marcado na tela continua marcado, e o aviso aparece no próprio gatilho
+    // e ao lado do Salvar (antes a tela voltava ao que estava salvo e a marcação "sumia").
+    const manterNaTela = (f) => { cfg = { ...cfg, intervalo_dias: f.intervalo_dias, envio_ligado: f.envio_ligado, email_ligado: f.email_ligado, gatilhos: { ...cfg.gatilhos, ...f.gatilhos } }; };
+    const irParaErro = () => { const el = alvo.querySelector(erroGatilho ? `.wpp-g[data-g="${erroGatilho}"]` : '#wpErroSalvar'); el?.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
     alvo.querySelector('#wpSalvar').onclick = async (ev) => {
+      const f = lerForm();
+      const semModelo = f.envio_ligado && Object.entries(f.gatilhos).find(([, g]) => g.ativo && g.canais.whatsapp && !g.modelo);
+      if (semModelo) {
+        manterNaTela(f); erroGatilho = semModelo[0];
+        erro = `${cfg.definicoes[semModelo[0]]?.rotulo || 'Gatilho'}: escolha o modelo aprovado do WhatsApp ou desmarque o WhatsApp neste gatilho para mandar só o e-mail. Nada foi salvo ainda.`;
+        pintar(); irParaErro(); return;
+      }
       const b = ev.currentTarget; b.disabled = true; b.textContent = 'Salvando…';
-      try { cfg = { ...cfg, ...(await chamar('config_salvar', lerForm())).dados }; erro = ''; toast('Remarketing salvo ✓'); }
-      catch (e) { erro = e.message; }
-      pintar();
+      try { cfg = { ...cfg, ...(await chamar('config_salvar', f)).dados }; erro = ''; erroGatilho = ''; toast('Remarketing salvo ✓'); }
+      catch (e) {
+        manterNaTela(f); erro = `${e.message} Nada foi salvo ainda.`;
+        erroGatilho = Object.entries(cfg.definicoes || {}).find(([, d]) => d?.rotulo && e.message.startsWith(d.rotulo))?.[0] || '';
+      }
+      pintar(); if (erro) irParaErro();
     };
     const rodar = async (simular, b) => {
       b.disabled = true; const antes = b.textContent; b.textContent = simular ? 'Simulando…' : 'Enviando…';

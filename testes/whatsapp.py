@@ -75,6 +75,14 @@ with sync_playwright() as pw:
         g.locator('[data-canal="whatsapp"]').check(); g.locator('[data-canal="email"]').check()
         checar(g.locator('[data-assunto]').is_visible(), f'{largura}: campos do e-mail não aparecem')
         pg.click('#wpSalvar'); pg.wait_for_function("!document.querySelector('#wppPanel .okmsg.bad')", timeout=10000)
+        # Recusa do servidor: a marcação do gatilho continua na tela e o aviso aparece no próprio gatilho.
+        sim.cenario['wpp_recusa_gatilho'] = 'Entrou e ainda não comprou: escolha o modelo aprovado do WhatsApp (teste).'
+        g2 = pg.locator('.wpp-g[data-g="sem_primeira_compra"]'); g2.locator('[data-ativo]').check(); pg.click('#wpSalvar'); pg.wait_for_selector('#wppPanel .okmsg.bad')
+        g2 = pg.locator('.wpp-g[data-g="sem_primeira_compra"]')
+        checar(g2.locator('[data-ativo]').is_checked(), f'{largura}: marcação do gatilho sumiu depois da recusa')
+        checar(g2.locator('.okmsg.bad').count() == 1 and 'Nada foi salvo' in g2.inner_text(), f'{largura}: aviso não apareceu no gatilho recusado')
+        sim.cenario.pop('wpp_recusa_gatilho', None)
+        g2.locator('[data-ativo]').uncheck(); pg.click('#wpSalvar'); pg.wait_for_function("!document.querySelector('#wppPanel .okmsg.bad')", timeout=10000)
         pg.click('#wpSim'); pg.wait_for_function("document.querySelector('#wpRes')?.textContent.includes('simulada')", timeout=15000)
         tp = pg.inner_text('#wppPanel')
         checar('Empresa Fictícia LTDA' in tp and 'final 0000' in tp and 'co***@example.invalid' in tp, f'{largura}: envios simulados (WhatsApp e e-mail) não apareceram')
