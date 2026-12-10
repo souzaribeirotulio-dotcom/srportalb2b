@@ -10,7 +10,10 @@
      {evento: "pagina", titulo?, origem?, url?}          → PageView (Meta) e page_view (GA4); sem token, no máximo 1 por endereço a cada 10 s por IP
    O navegador nunca manda valor: o da compra vem da API com o token do próprio comprador.
    Vai ao Meta: hash do código do cliente (external_id), IP, navegador e o clique do anúncio (fbc).
-   Nunca vai: CPF/CNPJ, nome, e-mail, telefone, token. Nada disso vai para log.
+   Nunca vai: CPF/CNPJ, nome, token. Nada disso vai para log.
+   Correspondência (10/12/2026, decisão da Souza Ribeiro): e-mail, telefone/WhatsApp, cidade, UF, CEP e país do cadastro
+   vão ao Meta SÓ como hash SHA-256 (em, ph, ct, st, zp, country), nos eventos de cadastro, checkout e compra — nunca abertos
+   e nunca em log. Lidos de portal_cadastros pelo documento (Lead) ou pelo código do comprador (os demais).
    Google Analytics 4 (04/12/2026): os mesmos eventos vão também ao GA4 pelo Measurement Protocol, sem tag na página
    (generate_lead, sign_up, begin_checkout, purchase e page_view), com o client_id que o portal guarda no próprio navegador e
    o user_id = hash do código do cliente. Segredos GA4_MEASUREMENT_ID e GA4_API_SECRET (sem eles, só o Meta).
@@ -100,6 +103,36 @@ async function anotarGoogle(g: CliqueG | null, conversao: "cadastro" | "pedido",
   });
   if (error && error.code !== "23505") console.warn("meta-conversoes: Google Ads não anotou", conversao, error.code ?? "");
 }
+/* Dados de correspondência para o Meta: normalizados como o Meta pede e enviados só como SHA-256. */
+const semAcento = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+function telefoneBr(t: unknown): string {
+  let d = String(t ?? "").replace(/\D/g, "").replace(/^0+/, "");
+  if (d.length === 10 || d.length === 11) d = "55" + d;
+  return /^55\d{10,11}$/.test(d) ? d : "";
+}
+async function correspondencia(filtro: { doc?: string; codigo?: number }): Promise<Record<string, string[]>> {
+  try {
+    let q = admin.from("portal_cadastros").select("email, whats, telefone, cep, cidade, uf").eq("loja", LOJA);
+    q = filtro.doc ? q.eq("documento", filtro.doc) : q.eq("codigo_g360", filtro.codigo ?? -1);
+    const { data } = await q.order("criado_em", { ascending: false }).limit(1);
+    const c = data?.[0] as Record<string, string | null> | undefined;
+    if (!c) return {};
+    const u: Record<string, string[]> = {};
+    const em = String(c.email ?? "").trim().toLowerCase();
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) u.em = [await sha(em)];
+    const fones = [...new Set([telefoneBr(c.whats), telefoneBr(c.telefone)].filter(Boolean))];
+    if (fones.length) u.ph = await Promise.all(fones.map((f) => sha(f)));
+    const ct = semAcento(String(c.cidade ?? "")).toLowerCase().replace(/[^a-z]/g, "");
+    if (ct) u.ct = [await sha(ct)];
+    const st = String(c.uf ?? "").trim().toLowerCase();
+    if (/^[a-z]{2}$/.test(st)) u.st = [await sha(st)];
+    const zp = String(c.cep ?? "").replace(/\D/g, "");
+    if (zp.length === 8) u.zp = [await sha(zp)];
+    u.country = [await sha("br")];
+    return u;
+  } catch { return {}; }
+}
+
 const idClique = (g: CliqueG) => (g.gclid ?? g.gbraid ?? g.wbraid ?? "").slice(0, 120);
 
 function urlLimpa(u: unknown, origem: string): string {
@@ -191,6 +224,7 @@ async function processar(c: Record<string, unknown>, req: Request, origem: strin
     if (!data?.length) return 404;
     const h = await sha(`${LOJA}:doc:${doc}`);
     if (!(await primeiraVez(`lead:${h}`, "Lead"))) return 208;
+    Object.assign(user, await correspondencia({ doc }));
     if (gads) await anotarGoogle(gads, "cadastro", `cadastro:${idClique(gads)}`);
     return enviarTodos({ ...base_ev, event_name: "Lead", event_id: `lead-${h.slice(0, 32)}`, user_data: user }, ga, "generate_lead", { currency: "BRL", value: 0 });
   }
@@ -199,6 +233,7 @@ async function processar(c: Record<string, unknown>, req: Request, origem: strin
   if (codigo === null) return 401;
   const idCliente = await sha(`${LOJA}:${codigo}`);
   user.external_id = [idCliente];
+  if (evento === "registro" || evento === "checkout" || evento === "compra") Object.assign(user, await correspondencia({ codigo }));
   if (ga) ga.uid = idCliente.slice(0, 64);
 
   if (evento === "registro") {
