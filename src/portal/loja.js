@@ -96,6 +96,7 @@ function montar() {
   $('heroEntrar').addEventListener('click', () => abrirLogin());
   $('heroAcesso').addEventListener('click', () => abrirCadastro(ctxCadastro(), { jaCliente: true }));
   window.addEventListener('g360:cadastro-enviado', pintarChamadaCadastro);
+  agendarConviteCadastro();
   // Link direto para o formulário (03/12/2026): ?cadastro=ja-sou-cliente abre "Pedir acesso ao portal";
   // ?cadastro (qualquer outro valor) abre "Quero ser cliente". Quem já entrou não vê o formulário.
   {
@@ -653,6 +654,38 @@ async function resultadoVitrine() {
   vitrine.fixos = Math.max(vitrine.fixos, Math.min(vitrine.itens.length, ini + POR_PAGINA));
   const temMais = !vitrine.fim || vitrine.itens.length > ini + POR_PAGINA;
   return { itens, total: vitrine.itens.length, temMais, aindaLendo: !vitrine.fim, paginas: temMais ? filtros.pagina + 1 : filtros.pagina };
+}
+
+/* ---------- convite para cadastrar (10/12/2026) ----------
+   Quem não entrou e fica 30 s com o portal aberto (contando só com a aba na frente) vê um convite pequeno:
+   "Quero me cadastrar" abre o formulário; "Já sou cliente" abre o Entrar. Uma vez por visita; "Agora não" ou ✕
+   esconde por 3 dias. Não aparece por cima de outra janela aberta, nem para quem já mandou cadastro em análise. */
+const CONVITE_S = 30; const CONVITE_PAUSA = 3 * 86_400_000; const CHAVE_CONVITE = `g360:${String(import.meta.env.VITE_G360_LOJA || '').trim()}:convite-cadastro`;
+function agendarConviteCadastro() {
+  let visto = 0; let jaFoi = false;
+  try { jaFoi = sessionStorage.getItem(CHAVE_CONVITE) === '1' || Date.now() - Number(localStorage.getItem(CHAVE_CONVITE) || 0) < CONVITE_PAUSA; } catch { /* sem armazenamento */ }
+  if (jaFoi) return;
+  const t = setInterval(() => {
+    if (sessao.ativa || cadastroEmAnalise() || location.pathname.startsWith('/painel')) { clearInterval(t); return; }
+    if (document.visibilityState !== 'visible') return;
+    if (++visto < CONVITE_S) return;
+    // Espera fechar qualquer janela ou o carrinho; não interrompe quem está digitando.
+    if (document.querySelector('.mod.open') || document.body.classList.contains('drawer-open') || $('drawer')?.classList.contains('open')) return;
+    const foco = document.activeElement; if (foco && /^(INPUT|TEXTAREA|SELECT)$/.test(foco.tagName) && foco.value) return;
+    clearInterval(t); mostrarConvite();
+  }, 1000);
+}
+function mostrarConvite() {
+  try { sessionStorage.setItem(CHAVE_CONVITE, '1'); } catch { /* sem armazenamento */ }
+  const m = $('mConvite'); if (!m) return;
+  const depois = () => { try { localStorage.setItem(CHAVE_CONVITE, String(Date.now())); } catch { /* sem armazenamento */ } fecharModal('mConvite'); };
+  $('cvCad').onclick = () => { fecharModal('mConvite'); abrirCadastro(ctxCadastro()); };
+  $('cvEntrar').onclick = () => { fecharModal('mConvite'); abrirLogin(); };
+  $('cvDepois').onclick = depois; $('cvX').onclick = depois;
+  m.onclick = (e) => { if (e.target === m) depois(); };
+  const tecla = (e) => { if (e.key === 'Escape' && m.classList.contains('open')) { depois(); document.removeEventListener('keydown', tecla); } };
+  document.addEventListener('keydown', tecla);
+  abrirModal('mConvite'); $('cvCad').focus();
 }
 
 /* ---------- faixas da página inicial (09/12/2026) ----------

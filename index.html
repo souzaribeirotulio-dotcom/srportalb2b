@@ -324,6 +324,13 @@ body.clipsmode footer{display:none}
 /* modais */
 .mod{position:fixed;inset:0;background:rgba(2,8,2,.72);backdrop-filter:blur(4px);display:none;place-items:center;z-index:60;padding:16px}
 .mod.open{display:grid;animation:fade .18s}
+/* Convite para cadastrar (10/12/2026): aparece sozinho para quem não entrou, depois de 30 s com a página aberta */
+.box.convite{max-width:420px;text-align:center;position:relative;padding:28px 24px 18px}
+.convite h3{margin:6px 0 8px;font-size:22px}.convite .sub{margin:0 0 18px;line-height:1.45}
+.cv-ic{width:56px;height:56px;margin:0 auto;border-radius:16px;display:grid;place-items:center;font-size:28px;background:var(--limas)}
+.cv-b{display:block;width:100%;margin:8px 0 0;justify-content:center}
+.cv-depois{background:none;border:0;color:var(--tx2);font:inherit;font-size:13px;margin-top:12px;padding:6px 10px;cursor:pointer;text-decoration:underline}
+.cv-x{position:absolute;top:10px;right:10px;background:none;border:0;color:var(--tx2);font-size:18px;cursor:pointer;padding:6px 8px}
 #mLogin{z-index:75}#mChk{z-index:70}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 .box{background:linear-gradient(180deg,#123009,#0a1f07);border:1px solid var(--linha2);border-radius:20px;max-width:560px;width:100%;padding:24px;max-height:92vh;overflow:auto;box-shadow:0 30px 80px rgba(0,0,0,.6)}
@@ -696,6 +703,15 @@ body:has(.mod.open) #souzinha-widget .sz-fab{display:none}
 </div></div>
 
 <div class="mod" id="mCad"><div class="box lg" id="cadBox"></div></div>
+<div class="mod" id="mConvite" role="dialog" aria-modal="true" aria-labelledby="cvTit"><div class="box convite">
+  <button type="button" class="cv-x" id="cvX" aria-label="Fechar">✕</button>
+  <div class="cv-ic" aria-hidden="true">🛒</div>
+  <h3 id="cvTit">Compre direto pelo portal</h3>
+  <p class="sub">Cadastre a sua empresa em 2 minutos para ver os preços e fazer seus pedidos de limpeza, descartáveis, copa e embalagens, com entrega na sua empresa.</p>
+  <button type="button" class="btn pri cv-b" id="cvCad">Quero me cadastrar</button>
+  <button type="button" class="btn out cv-b" id="cvEntrar">Já sou cliente: entrar</button>
+  <button type="button" class="cv-depois" id="cvDepois">Agora não</button>
+</div></div>
 <div class="mod" id="mAdm"><div class="box lg" id="admBox"></div></div>
 <div class="mod" id="mConta"><div class="box login" id="contaBox"></div></div>
 <div class="mod" id="mDet"><div class="box det" id="detBox"></div></div>
