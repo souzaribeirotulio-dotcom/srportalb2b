@@ -657,10 +657,10 @@ async function resultadoVitrine() {
 }
 
 /* ---------- convite para cadastrar (10/12/2026) ----------
-   Quem não entrou e fica 30 s com o portal aberto (contando só com a aba na frente) vê um convite pequeno:
+   Quem não entrou e fica 15 s com o portal aberto (contando só com a aba na frente) vê um convite pequeno:
    "Quero me cadastrar" abre o formulário; "Já sou cliente" abre o Entrar. Uma vez por visita; "Agora não" ou ✕
    esconde por 3 dias. Não aparece por cima de outra janela aberta, nem para quem já mandou cadastro em análise. */
-const CONVITE_S = 30; const CONVITE_PAUSA = 3 * 86_400_000; const CHAVE_CONVITE = `g360:${String(import.meta.env.VITE_G360_LOJA || '').trim()}:convite-cadastro`;
+const CONVITE_S = 15; const CONVITE_PAUSA = 3 * 86_400_000; const CHAVE_CONVITE = `g360:${String(import.meta.env.VITE_G360_LOJA || '').trim()}:convite-cadastro`;
 function agendarConviteCadastro() {
   let visto = 0; let jaFoi = false;
   try { jaFoi = sessionStorage.getItem(CHAVE_CONVITE) === '1' || Date.now() - Number(localStorage.getItem(CHAVE_CONVITE) || 0) < CONVITE_PAUSA; } catch { /* sem armazenamento */ }

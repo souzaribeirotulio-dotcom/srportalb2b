@@ -1,4 +1,4 @@
-"""Convite para cadastrar (10/12/2026): visitante vê o convite depois de 30 s com a página na frente;
+"""Convite para cadastrar (10/12/2026): visitante vê o convite depois de 15 s com a página na frente;
 "Agora não" esconde por 3 dias; quem entrou não vê; não abre por cima de outra janela. Relógio simulado, dados fictícios."""
 import os, sys
 sys.path.insert(0, os.path.dirname(__file__))
@@ -16,8 +16,8 @@ with sync_playwright() as pw:
         sim = Sim(); ctx = br.new_context(viewport={'width': largura, 'height': 850}); pg = ctx.new_page(); erros = []
         pg.on('pageerror', lambda e: erros.append(str(e))); pg.route('**/*', sim.rota)
         pg.clock.install(); pg.goto(BASE + '/'); pg.wait_for_selector('#grid .card')
-        pg.clock.run_for(20_000); checar(not aberto(pg), f'{largura}: convite antes de 30 s')
-        pg.clock.run_for(12_000); checar(aberto(pg), f'{largura}: convite não apareceu depois de 30 s')
+        pg.clock.run_for(10_000); checar(not aberto(pg), f'{largura}: convite antes de 15 s')
+        pg.clock.run_for(6_000); checar(aberto(pg), f'{largura}: convite não apareceu depois de 15 s')
         if largura == 390: pg.screenshot(path='/tmp/convite390.png')
         pg.click('#cvCad'); pg.wait_for_selector('#mCad.open #kDoc')
         checar(not aberto(pg), f'{largura}: convite não fechou ao abrir o cadastro')
