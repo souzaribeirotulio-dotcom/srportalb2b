@@ -1,5 +1,5 @@
 """Convite para cadastrar (10/12/2026): visitante vê o convite depois de 15 s com a página na frente;
-"Agora não" esconde por 3 dias; quem entrou não vê; não abre por cima de outra janela. Relógio simulado, dados fictícios."""
+aparece toda vez que o portal é aberto; quem entrou não vê; não abre por cima de outra janela. Relógio simulado, dados fictícios."""
 import os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 from playwright.sync_api import sync_playwright
@@ -24,23 +24,22 @@ with sync_playwright() as pw:
         # Na mesma visita não volta.
         pg.evaluate("document.getElementById('mCad').classList.remove('open')"); pg.clock.run_for(60_000)
         checar(not aberto(pg), f'{largura}: convite voltou na mesma visita')
-        # Nova visita: "Agora não" esconde por 3 dias (caso que tem de falhar: não pode aparecer de novo).
+        # Toda abertura do portal mostra de novo (pedido de 10/12/2026); "Agora não" fecha só nesta abertura.
         pg2 = ctx.new_page(); pg2.route('**/*', sim.rota); pg2.clock.install(); pg2.goto(BASE + '/'); pg2.wait_for_selector('#grid .card')
-        pg2.evaluate("sessionStorage.clear()"); pg2.reload(); pg2.wait_for_selector('#grid .card')
-        pg2.clock.run_for(31_000); checar(aberto(pg2), f'{largura}: convite não apareceu na nova visita')
+        pg2.clock.run_for(16_000); checar(aberto(pg2), f'{largura}: convite não apareceu na nova abertura')
         pg2.click('#cvDepois'); checar(not aberto(pg2), f'{largura}: Agora não não fechou')
-        pg2.evaluate("sessionStorage.clear()"); pg2.reload(); pg2.wait_for_selector('#grid .card'); pg2.clock.run_for(40_000)
-        checar(not aberto(pg2), f'{largura}: convite voltou depois de Agora não')
+        pg2.clock.run_for(60_000); checar(not aberto(pg2), f'{largura}: convite voltou na mesma abertura depois de Agora não')
+        pg2.reload(); pg2.wait_for_selector('#grid .card'); pg2.clock.run_for(16_000)
+        checar(aberto(pg2), f'{largura}: convite não voltou ao abrir o portal de novo')
+        pg2.close()
         # Abriu o cadastro sozinho antes dos 15 s e fechou: o convite não pode aparecer nesta visita.
         pg4 = ctx.new_page(); pg4.route('**/*', sim.rota); pg4.clock.install(); pg4.goto(BASE + '/'); pg4.wait_for_selector('#grid .card')
-        pg4.evaluate("localStorage.clear(); sessionStorage.clear()"); pg4.reload(); pg4.wait_for_selector('#grid .card')
         pg4.clock.run_for(3_000); pg4.click('#heroCadB'); pg4.wait_for_selector('#mCad.open'); pg4.clock.run_for(2_000)
         pg4.evaluate("document.getElementById('mCad').classList.remove('open')"); pg4.clock.run_for(60_000)
         checar(not aberto(pg4), f'{largura}: convite apareceu depois de a pessoa abrir o cadastro sozinha')
         pg4.close()
         # Outra janela aberta (Entrar): espera fechar.
         pg3 = ctx.new_page(); pg3.route('**/*', sim.rota); pg3.clock.install(); pg3.goto(BASE + '/'); pg3.wait_for_selector('#grid .card')
-        pg3.evaluate("localStorage.clear(); sessionStorage.clear()"); pg3.reload(); pg3.wait_for_selector('#grid .card')
         pg3.eval_on_selector('#tbConta', 'b => b.click()'); pg3.wait_for_selector('#mLogin.open')
         pg3.clock.run_for(40_000); checar(not aberto(pg3), f'{largura}: convite por cima do Entrar')
         # Quem entra não vê.
