@@ -659,7 +659,8 @@ async function resultadoVitrine() {
 /* ---------- convite para cadastrar (10/12/2026) ----------
    Quem não entrou e fica 15 s com o portal aberto (contando só com a aba na frente) vê um convite pequeno:
    "Quero me cadastrar" abre o formulário; "Já sou cliente" abre o Entrar. Uma vez por visita; "Agora não" ou ✕
-   esconde por 3 dias. Não aparece por cima de outra janela aberta, nem para quem já mandou cadastro em análise. */
+   esconde por 3 dias. Quem abriu o cadastro ou o Entrar antes não vê o convite nesta visita.
+   Não aparece por cima de outra janela aberta, nem para quem já mandou cadastro em análise. */
 const CONVITE_S = 15; const CONVITE_PAUSA = 3 * 86_400_000; const CHAVE_CONVITE = `g360:${String(import.meta.env.VITE_G360_LOJA || '').trim()}:convite-cadastro`;
 function agendarConviteCadastro() {
   let visto = 0; let jaFoi = false;
@@ -667,6 +668,10 @@ function agendarConviteCadastro() {
   if (jaFoi) return;
   const t = setInterval(() => {
     if (sessao.ativa || cadastroEmAnalise() || location.pathname.startsWith('/painel')) { clearInterval(t); return; }
+    // Abriu o cadastro ou o Entrar por conta própria: nesta visita o convite não aparece mais.
+    if ($('mCad')?.classList.contains('open') || $('mLogin')?.classList.contains('open')) {
+      clearInterval(t); try { sessionStorage.setItem(CHAVE_CONVITE, '1'); } catch { /* sem armazenamento */ } return;
+    }
     if (document.visibilityState !== 'visible') return;
     if (++visto < CONVITE_S) return;
     // Espera fechar qualquer janela ou o carrinho; não interrompe quem está digitando.

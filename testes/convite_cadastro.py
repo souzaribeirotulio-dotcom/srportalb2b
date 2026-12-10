@@ -31,6 +31,13 @@ with sync_playwright() as pw:
         pg2.click('#cvDepois'); checar(not aberto(pg2), f'{largura}: Agora não não fechou')
         pg2.evaluate("sessionStorage.clear()"); pg2.reload(); pg2.wait_for_selector('#grid .card'); pg2.clock.run_for(40_000)
         checar(not aberto(pg2), f'{largura}: convite voltou depois de Agora não')
+        # Abriu o cadastro sozinho antes dos 15 s e fechou: o convite não pode aparecer nesta visita.
+        pg4 = ctx.new_page(); pg4.route('**/*', sim.rota); pg4.clock.install(); pg4.goto(BASE + '/'); pg4.wait_for_selector('#grid .card')
+        pg4.evaluate("localStorage.clear(); sessionStorage.clear()"); pg4.reload(); pg4.wait_for_selector('#grid .card')
+        pg4.clock.run_for(3_000); pg4.click('#heroCadB'); pg4.wait_for_selector('#mCad.open'); pg4.clock.run_for(2_000)
+        pg4.evaluate("document.getElementById('mCad').classList.remove('open')"); pg4.clock.run_for(60_000)
+        checar(not aberto(pg4), f'{largura}: convite apareceu depois de a pessoa abrir o cadastro sozinha')
+        pg4.close()
         # Outra janela aberta (Entrar): espera fechar.
         pg3 = ctx.new_page(); pg3.route('**/*', sim.rota); pg3.clock.install(); pg3.goto(BASE + '/'); pg3.wait_for_selector('#grid .card')
         pg3.evaluate("localStorage.clear(); sessionStorage.clear()"); pg3.reload(); pg3.wait_for_selector('#grid .card')
