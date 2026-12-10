@@ -3,7 +3,7 @@
    - iPhone/iPad (Safari): o navegador não deixa instalar por botão, então mostramos
      o passo a passo "Compartilhar → Adicionar à Tela de Início".
    - Já instalado (aberto como app): não mostra nada.
-   A faixa pode ser dispensada; volta a aparecer depois de 14 dias. */
+   A faixa automática foi desligada em 10/12/2026: fica só o link do rodapé (quem quiser instala por ele). */
 
 const CHAVE_DISPENSA = 'sr:app:instalar:dispensado-em';
 const DIAS_PARA_VOLTAR = 14;
@@ -128,12 +128,12 @@ export function iniciarAppInstalavel() {
     e.preventDefault();
     pedidoInstalacao = e;
     atualizarBotoes();
-    mostrarFaixa();
+    // Faixa automática desligada (10/12/2026, pedido da Souza Ribeiro): só o link "Instalar app" do rodapé.
   });
   window.addEventListener('appinstalled', () => { pedidoInstalacao = null; fecharFaixa(); atualizarBotoes(); });
 
   document.getElementById('btnInstalarRodape')?.addEventListener('click', instalar);
   atualizarBotoes();
-  // No iPhone não existe o evento do navegador: mostra a faixa depois de alguns segundos.
-  if (ehIOS()) setTimeout(mostrarFaixa, 4000);
+  // Faixa "Instale o app" não aparece mais sozinha (10/12/2026). mostrarFaixa fica guardada para quando quiserem de volta.
+  void mostrarFaixa;
 }
