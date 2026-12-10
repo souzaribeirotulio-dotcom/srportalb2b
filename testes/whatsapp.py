@@ -94,8 +94,8 @@ with sync_playwright() as pw:
         checar('sem_comprar' not in sim.wpp_cfg['gatilhos'], f'{largura}: adicionou sem salvar')
         pg.select_option('#wpNovoTipo', 'sem_comprar'); pg.click('#wpAdd'); pg.locator('.wpp-g[data-g="sem_comprar_2"]').wait_for()
         # Caso que precisa falhar: prazo fora da faixa do tipo novo (7 a 180 dias).
-        novo.locator('[data-espera]').fill('3'); novo.locator('[data-ativo]').check(); pg.click('#wpSalvar'); pg.wait_for_selector('#wppPanel .okmsg.bad')
-        checar('7 a 180' in pg.locator('.wpp-g[data-g="sem_comprar"]').inner_text(), f'{largura}: aceitou prazo fora da faixa no gatilho novo')
+        novo.locator('[data-espera]').fill('200'); novo.locator('[data-ativo]').check(); pg.click('#wpSalvar'); pg.wait_for_selector('#wppPanel .okmsg.bad')
+        checar('1 a 180 dias' in pg.locator('.wpp-g[data-g="sem_comprar"]').inner_text(), f'{largura}: aceitou prazo fora da faixa no gatilho novo')
         checar('sem_comprar' not in sim.wpp_cfg['gatilhos'], f'{largura}: salvou gatilho com prazo errado')
         pg.locator('.wpp-g[data-g="sem_comprar"] [data-espera]').fill('45'); pg.locator('.wpp-g[data-g="sem_comprar_2"] [data-espera]').fill('200'); pg.click('#wpSalvar')
         pg.wait_for_function("document.querySelector('.wpp-g[data-g=\"sem_comprar_2\"] .okmsg.bad')", timeout=10000)
@@ -103,6 +103,14 @@ with sync_playwright() as pw:
         pg.locator('.wpp-g[data-g="sem_comprar_2"] [data-nome]').fill('Sumido há 90 dias')
         pg.locator('.wpp-g[data-g="sem_comprar_2"] [data-espera]').fill('90')
         pg.click('#wpSalvar'); pg.wait_for_function("!document.querySelector('#wppPanel .okmsg.bad')", timeout=10000)
+        gs = sim.wpp_cfg['gatilhos']
+        # Horas num gatilho que era em dias (10/12/2026): 36 horas "Entrou e ainda não comprou" vale; 900 horas não.
+        g2 = pg.locator('.wpp-g[data-g="sem_primeira_compra"]')
+        g2.locator('[data-unidade]').select_option('horas'); g2.locator('[data-espera]').fill('900'); pg.click('#wpSalvar'); pg.wait_for_selector('.wpp-g[data-g="sem_primeira_compra"] .okmsg.bad')
+        checar('1 a 720 horas' in g2.inner_text(), f'{largura}: aceitou 900 horas')
+        g2.locator('[data-espera]').fill('36'); pg.click('#wpSalvar'); pg.wait_for_function("!document.querySelector('#wppPanel .okmsg.bad')", timeout=10000)
+        checar(sim.wpp_cfg['gatilhos']['sem_primeira_compra'].get('unidade') == 'horas' and sim.wpp_cfg['gatilhos']['sem_primeira_compra']['espera'] == 36, f'{largura}: horas não salvaram')
+        checar(pg.locator('.wpp-g[data-g="sem_primeira_compra"] [data-unidade]').input_value() == 'horas', f'{largura}: unidade voltou para dias na tela')
         gs = sim.wpp_cfg['gatilhos']
         checar(gs['sem_comprar']['ativo'] is True and gs['sem_comprar']['espera'] == 45 and gs['sem_comprar_2']['tipo'] == 'sem_comprar' and gs['sem_comprar_2']['ativo'] is False, f'{largura}: gatilhos novos não salvaram certo')
         checar('Sumido há 90 dias' in pg.inner_text('#wppPanel'), f'{largura}: nome do gatilho não apareceu')

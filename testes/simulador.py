@@ -658,14 +658,16 @@ class Sim:
                      'carrinho_abandonado': {'rotulo': 'Deixou itens no carrinho', 'descricao': 'Carrinho sem pedido.', 'unidade': 'horas', 'min': 1, 'max': 72},
                      'sem_comprar': {'rotulo': 'Já comprou e parou de comprar', 'descricao': 'X dias sem pedir de novo.', 'unidade': 'dias', 'min': 7, 'max': 180},
                      'recompra': {'rotulo': 'Hora de repor (recompra)', 'descricao': 'Intervalo médio mais a folga.', 'unidade': 'dias', 'min': 0, 'max': 30}}
+            LIM = {'cadastro_sem_senha': (1, 168), 'sem_primeira_compra': (1, 720), 'carrinho_abandonado': (1, 72), 'sem_comprar': (24, 4320), 'recompra': (0, 720)}
             for k, v in tipos.items():
-                v['padrao'] = {'ativo': False, 'espera': v['min'] + 3, 'modelo': '', 'texto': 'Olá, {nome}! Mensagem de exemplo {portal}', 'canais': {'whatsapp': True, 'email': True},
+                v['min_h'], v['max_h'] = LIM[k]
+                v['padrao'] = {'unidade': v['unidade'], 'ativo': False, 'espera': v['min'] + 3, 'modelo': '', 'texto': 'Olá, {nome}! Mensagem de exemplo {portal}', 'canais': {'whatsapp': True, 'email': True},
                                'assunto': '{nome}, assunto de exemplo', 'email_texto': 'Olá, {nome}!\n\nTexto de exemplo do e-mail.'}
             cfg = self.__dict__.setdefault('wpp_cfg', {'envio_ligado': False, 'email_ligado': False, 'intervalo_dias': 3,
                 'gatilhos': {k: {**json.loads(json.dumps(tipos[k]['padrao'])), 'tipo': k, 'nome': ''} for k in ['cadastro_sem_senha', 'sem_primeira_compra', 'carrinho_abandonado']}})
             def rot(k, g): return g.get('nome') or tipos.get(g.get('tipo') or k, {}).get('rotulo', 'Gatilho')
             def catalogo():
-                defs = {k: {'tipo': g['tipo'], 'rotulo': rot(k, g), **{c: tipos[g['tipo']][c] for c in ('descricao', 'unidade', 'min', 'max')}} for k, g in cfg['gatilhos'].items()}
+                defs = {k: {'tipo': g['tipo'], 'rotulo': rot(k, g), **{c: tipos[g['tipo']][c] for c in ('descricao', 'unidade', 'min', 'max', 'min_h', 'max_h')}} for k, g in cfg['gatilhos'].items()}
                 return {'definicoes': defs, 'tipos': tipos, 'max_gatilhos': 12}
             envios = self.__dict__.setdefault('wpp_envios', [])
             email_pronto = getattr(self, 'wpp_email_pronto', True)
@@ -680,8 +682,11 @@ class Sim:
                     t = g.get('tipo') or k
                     if t not in tipos or not re.fullmatch(r'[a-z][a-z_]{2,29}(_[0-9]{1,3})?', k): return res(400, {'mensagem': 'Tipo de gatilho desconhecido. Recarregue a página e tente de novo.'})
                     v = tipos[t]; r = g.get('nome') or v['rotulo']
-                    if not isinstance(g.get('espera'), int) or not v['min'] <= g['espera'] <= v['max']:
-                        return res(400, {'mensagem': f"{r}: o prazo vai de {v['min']} a {v['max']} {v['unidade']}.", 'gatilho': k})
+                    un = g.get('unidade') if g.get('unidade') in ('horas', 'dias') else v['unidade']; g['unidade'] = un
+                    hh = g.get('espera', -1) * (24 if un == 'dias' else 1) if isinstance(g.get('espera'), int) else -1
+                    if not v['min_h'] <= hh <= v['max_h']:
+                        faixa = f"{-(-v['min_h'] // 24)} a {v['max_h'] // 24} dias" if un == 'dias' else f"{v['min_h']} a {v['max_h']} horas"
+                        return res(400, {'mensagem': f"{r}: o prazo vai de {faixa}.", 'gatilho': k})
                     cx = g.get('canais') or {}
                     if g.get('ativo') and not cx.get('whatsapp') and not cx.get('email'): return res(400, {'mensagem': f"{r}: escolha WhatsApp, e-mail ou os dois."})
                     if cx.get('email') and len(str(g.get('assunto', '')).strip()) < 3: return res(400, {'mensagem': f"{r}: escreva o assunto do e-mail."})

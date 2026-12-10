@@ -84,10 +84,10 @@ const MAX_MANUAL = 100; // por lote: o painel manda o próximo lote da mesma cam
 const RITMO_EMAIL_MS = 500; // o Resend aceita poucas mensagens por segundo
 const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-type Gatilho = { tipo: string; nome: string; ativo: boolean; espera: number; modelo: string; texto: string; canais: { whatsapp: boolean; email: boolean }; assunto: string; email_texto: string };
+type Gatilho = { tipo: string; nome: string; ativo: boolean; espera: number; unidade: "horas" | "dias"; modelo: string; texto: string; canais: { whatsapp: boolean; email: boolean }; assunto: string; email_texto: string };
 /* Tipos de gatilho (09/12/2026): o painel adiciona e remove gatilhos; cada um é de um destes tipos, com prazo, canais e textos próprios.
    Os três primeiros vêm de fábrica (com o id igual ao tipo). Gatilhos novos ganham id "<tipo>_<n>". */
-type Padrao = Omit<Gatilho, "tipo" | "nome">;
+type Padrao = Omit<Gatilho, "tipo" | "nome" | "unidade">;
 const DEF: Record<string, { rotulo: string; descricao: string; unidade: "horas" | "dias"; min: number; max: number; padrao: Padrao }> = {
   cadastro_sem_senha: {
     rotulo: "Cadastrou e não criou a senha", descricao: "Cadastro aprovado, e o cliente ainda não entrou no portal.", unidade: "horas", min: 1, max: 168,
@@ -121,13 +121,20 @@ const DEF: Record<string, { rotulo: string; descricao: string; unidade: "horas" 
   },
 };
 const FABRICA = ["cadastro_sem_senha", "sem_primeira_compra", "carrinho_abandonado"];
+/* Prazo em horas ou em dias (10/12/2026): cada gatilho escolhe. Limites de cada tipo, em horas. */
+const LIMITE_H: Record<string, [number, number]> = { cadastro_sem_senha: [1, 168], sem_primeira_compra: [1, 720], carrinho_abandonado: [1, 72], sem_comprar: [24, 4320], recompra: [0, 720] };
+const emHoras = (g: Pick<Gatilho, "espera" | "unidade">) => (g.unidade === "dias" ? g.espera * 24 : g.espera);
+const faixaTexto = (tipo: string, unidade: "horas" | "dias") => {
+  const [a, b] = LIMITE_H[tipo]; const f = (h: number) => (unidade === "dias" ? `${Math.ceil(h / 24)}` : `${h}`);
+  return unidade === "dias" ? `${f(a)} a ${Math.floor(b / 24)} dias` : `${f(a)} a ${f(b)} horas`;
+};
 const MAX_GATILHOS = 12;
 const idValido = (k: string) => /^[a-z][a-z_]{2,29}(_[0-9]{1,3})?$/.test(k);
 const tipoDe = (k: string, x?: { tipo?: unknown }) => { const t = typeof x?.tipo === "string" ? x.tipo : k; return DEF[t] ? t : (DEF[k] ? k : null); };
 /** O que o painel precisa para desenhar os gatilhos: definição de cada um (por id) e os tipos que dá para adicionar. */
 function catalogo(cfg: { gatilhos: Record<string, Gatilho> }) {
-  const definicoes = Object.fromEntries(Object.entries(cfg.gatilhos).map(([k, g]) => { const v = DEF[g.tipo]; return [k, { tipo: g.tipo, rotulo: rotuloDe(g), descricao: v.descricao, unidade: v.unidade, min: v.min, max: v.max }]; }));
-  const tipos = Object.fromEntries(Object.entries(DEF).map(([k, v]) => [k, { rotulo: v.rotulo, descricao: v.descricao, unidade: v.unidade, min: v.min, max: v.max, padrao: v.padrao }]));
+  const definicoes = Object.fromEntries(Object.entries(cfg.gatilhos).map(([k, g]) => { const v = DEF[g.tipo]; return [k, { tipo: g.tipo, rotulo: rotuloDe(g), descricao: v.descricao, unidade: v.unidade, min: v.min, max: v.max, min_h: LIMITE_H[g.tipo][0], max_h: LIMITE_H[g.tipo][1] }]; }));
+  const tipos = Object.fromEntries(Object.entries(DEF).map(([k, v]) => [k, { rotulo: v.rotulo, descricao: v.descricao, unidade: v.unidade, min: v.min, max: v.max, min_h: LIMITE_H[k][0], max_h: LIMITE_H[k][1], padrao: { ...v.padrao, unidade: v.unidade } }]));
   return { definicoes, tipos, max_gatilhos: MAX_GATILHOS };
 }
 const rotuloDe = (g: Pick<Gatilho, "tipo" | "nome"> | undefined) => (g?.nome || DEF[g?.tipo ?? ""]?.rotulo || "Gatilho");
@@ -201,7 +208,7 @@ async function lerConfig() {
   for (const [k, x] of Object.entries(g)) {
     const tipo = tipoDe(k, x); if (!tipo || !idValido(k)) continue;
     const d = DEF[tipo];
-    gatilhos[k] = { ...d.padrao, ...(x ?? {}), tipo, nome: texto(x?.nome, 60), canais: { ...d.padrao.canais, ...(x?.canais ?? {}) } };
+    gatilhos[k] = { ...d.padrao, ...(x ?? {}), tipo, nome: texto(x?.nome, 60), unidade: x?.unidade === "horas" || x?.unidade === "dias" ? x.unidade : d.unidade, canais: { ...d.padrao.canais, ...(x?.canais ?? {}) } };
   }
   return { envio_ligado: data?.envio_ligado === true, email_ligado: data?.email_ligado === true, intervalo_dias: data?.intervalo_dias ?? 3, gatilhos, atualizado_em: data?.atualizado_em ?? null, atualizado_por: data?.atualizado_por ?? null };
 }
@@ -218,8 +225,9 @@ function validarGatilhos(entrada: unknown): Record<string, Gatilho> | string | F
     const tipo = tipoDe(k, x);
     if (!tipo || !idValido(k)) return "Tipo de gatilho desconhecido. Recarregue a página e tente de novo.";
     const d = DEF[tipo]; const nome = texto(x.nome, 60); const rot = nome || d.rotulo;
-    const espera = Number(x.espera);
-    if (!Number.isInteger(espera) || espera < d.min || espera > d.max) return { mensagem: `${rot}: o prazo vai de ${d.min} a ${d.max} ${d.unidade}.`, gatilho: k };
+    const espera = Number(x.espera); const unidade = x.unidade === "horas" || x.unidade === "dias" ? x.unidade : d.unidade;
+    const [minH, maxH] = LIMITE_H[tipo]; const h = unidade === "dias" ? espera * 24 : espera;
+    if (!Number.isInteger(espera) || espera < 0 || h < minH || h > maxH) return { mensagem: `${rot}: o prazo vai de ${faixaTexto(tipo, unidade)}.`, gatilho: k };
     const t = texto(x.texto, 700);
     if (t.length < 10) return { mensagem: `${rot}: escreva a mensagem.`, gatilho: k };
     const modelo = texto(x.modelo, 80);
@@ -230,7 +238,7 @@ function validarGatilhos(entrada: unknown): Record<string, Gatilho> | string | F
     const assunto = texto(x.assunto, 120); const emailTexto = texto(x.email_texto, 2000);
     if (canais.email && assunto.length < 3) return { mensagem: `${rot}: escreva o assunto do e-mail.`, gatilho: k };
     if (canais.email && emailTexto.length < 10) return { mensagem: `${rot}: escreva o texto do e-mail.`, gatilho: k };
-    saida[k] = { tipo, nome, ativo: x.ativo === true, espera, modelo, texto: t, canais, assunto, email_texto: emailTexto };
+    saida[k] = { tipo, nome, ativo: x.ativo === true, espera, unidade, modelo, texto: t, canais, assunto, email_texto: emailTexto };
   }
   return saida;
 }
@@ -287,11 +295,11 @@ async function pedidosPorCliente(): Promise<Map<number, string[]>> {
 }
 
 async function candidatosDo(id: string, gt: Gatilho, add: Add) {
-  const espera = gt.espera;
+  const esperaH = emHoras(gt);
   if (gt.tipo === "cadastro_sem_senha") {
     const { data, error } = await admin.from("portal_cadastros").select("id, codigo_g360, razao_social, fantasia, responsavel, whats, email")
       .eq("loja", LOJA).eq("aceita_whatsapp", true).eq("status", "aprovado").not("codigo_g360", "is", null)
-      .lte("criado_em", horasAtras(espera)).gte("criado_em", horasAtras(24 * 7)).limit(500);
+      .lte("criado_em", horasAtras(esperaH)).gte("criado_em", horasAtras(Math.max(24 * 7, esperaH + 48))).limit(500);
     if (error) throw error;
     const cods = (data ?? []).map((c) => c.codigo_g360 as number);
     const { data: ac, error: e2 } = cods.length ? await admin.from("portal_acessos").select("comprador_codigo").eq("loja", LOJA).in("comprador_codigo", cods) : { data: [], error: null };
@@ -303,7 +311,7 @@ async function candidatosDo(id: string, gt: Gatilho, add: Add) {
 
   if (gt.tipo === "sem_primeira_compra") {
     const { data, error } = await admin.from("portal_acessos").select("comprador_codigo")
-      .eq("loja", LOJA).lte("primeiro_em", horasAtras(24 * espera)).gte("primeiro_em", horasAtras(24 * 60)).limit(500);
+      .eq("loja", LOJA).lte("primeiro_em", horasAtras(esperaH)).gte("primeiro_em", horasAtras(24 * 60)).limit(500);
     if (error) throw error;
     const cods = (data ?? []).map((a) => a.comprador_codigo as number);
     const [cads, compraram] = await Promise.all([cadastrosComAceite(cods), compradoresComPedido(cods)]);
@@ -313,7 +321,7 @@ async function candidatosDo(id: string, gt: Gatilho, add: Add) {
 
   if (gt.tipo === "carrinho_abandonado") {
     const { data, error } = await admin.from("portal_carrinhos").select("comprador_codigo, linhas, atualizado_em")
-      .eq("loja", LOJA).lte("atualizado_em", horasAtras(espera)).gte("atualizado_em", horasAtras(72)).limit(500);
+      .eq("loja", LOJA).lte("atualizado_em", horasAtras(esperaH)).gte("atualizado_em", horasAtras(Math.max(72, esperaH + 24))).limit(500);
     if (error) throw error;
     const cheios = (data ?? []).filter((c) => Array.isArray(c.linhas) && c.linhas.length > 0);
     const cods = cheios.map((c) => c.comprador_codigo as number);
@@ -330,7 +338,7 @@ async function candidatosDo(id: string, gt: Gatilho, add: Add) {
   // Uma mensagem por último pedido: quando o cliente compra de novo, o contador recomeça.
   if (gt.tipo === "sem_comprar") {
     const ped = await pedidosPorCliente();
-    const de = Date.now() - (espera + 30) * 86_400_000; const ate = Date.now() - espera * 86_400_000;
+    const de = Date.now() - esperaH * 3_600_000 - 30 * 86_400_000; const ate = Date.now() - esperaH * 3_600_000;
     const alvos = [...ped.entries()].map(([cod, l]) => [cod, l[l.length - 1]] as const).filter(([, ult]) => { const t = Date.parse(ult); return t <= ate && t >= de; });
     const cads = await cadastrosComAceite(alvos.map(([c]) => c));
     for (const [cod, ult] of alvos) { const c = cads.get(cod); if (c) add(id, `${id}:${cod}:${ult.slice(0, 10)}`, c); }
@@ -347,7 +355,7 @@ async function candidatosDo(id: string, gt: Gatilho, add: Add) {
       const pri = Date.parse(l[0]); const ult = Date.parse(l[l.length - 1]);
       const media = (ult - pri) / (l.length - 1);
       if (!(media >= 3 * 86_400_000)) continue;
-      const hora = ult + media + espera * 86_400_000;
+      const hora = ult + media + esperaH * 3_600_000;
       if (agora >= hora && agora <= hora + 14 * 86_400_000) alvos.push([cod, l[l.length - 1]]);
     }
     const cads = await cadastrosComAceite(alvos.map(([c]) => c));

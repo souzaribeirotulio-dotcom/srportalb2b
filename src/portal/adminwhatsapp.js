@@ -105,7 +105,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
       </div>
       <div class="fgrid">
         <div><label>Nome no painel (opcional)</label><input class="inp" data-nome maxlength="60" value="${esc(g.nome || '')}" placeholder="${esc(base)}"></div>
-        <div><label>${tipo === 'recompra' ? 'Folga depois do intervalo médio' : tipo === 'sem_comprar' ? 'Dias sem comprar' : 'Mandar depois de'}</label><div class="row" style="gap:6px;align-items:center"><input class="inp" data-espera type="number" min="${d.min}" max="${d.max}" value="${Number(g.espera)}" style="max-width:90px"> <span class="hint" style="margin:0">${esc(d.unidade)}</span></div></div>
+        <div><label>${tipo === 'recompra' ? 'Folga depois do intervalo médio' : tipo === 'sem_comprar' ? 'Sem comprar há' : 'Mandar depois de'}</label><div class="row" style="gap:6px;align-items:center"><input class="inp" data-espera type="number" min="0" step="1" inputmode="numeric" value="${Number(g.espera)}" style="max-width:90px"> <select class="inp" data-unidade style="max-width:110px" aria-label="Horas ou dias"><option value="horas" ${(g.unidade || d.unidade) === 'horas' ? 'selected' : ''}>horas</option><option value="dias" ${(g.unidade || d.unidade) === 'dias' ? 'selected' : ''}>dias</option></select></div>${d.min_h != null ? `<small class="hint" style="display:block;margin-top:3px">De ${d.min_h} hora${d.min_h === 1 ? '' : 's'} até ${d.max_h % 24 === 0 ? `${d.max_h / 24} dias` : `${d.max_h} horas`}.</small>` : ''}</div>
       </div>
       <div class="wpp-bloco" data-bloco="whatsapp" ${cx.whatsapp ? '' : 'hidden'}>
         <div class="fgrid">
@@ -212,7 +212,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
       alvo.querySelectorAll('.wpp-g[data-g]').forEach((el) => {
         gatilhos[el.dataset.g] = {
           tipo: el.dataset.tipo, nome: el.querySelector('[data-nome]')?.value.trim() || '',
-          ativo: el.querySelector('[data-ativo]').checked, espera: Number(el.querySelector('[data-espera]').value),
+          ativo: el.querySelector('[data-ativo]').checked, espera: Number(el.querySelector('[data-espera]').value), unidade: el.querySelector('[data-unidade]')?.value || undefined,
           canais: { whatsapp: el.querySelector('[data-canal="whatsapp"]').checked, email: el.querySelector('[data-canal="email"]').checked },
           modelo: el.querySelector('[data-modelo]').value.trim(), texto: el.querySelector('[data-texto]').value.trim(),
           assunto: el.querySelector('[data-assunto]').value.trim(), email_texto: el.querySelector('[data-email-texto]').value.trim(),
@@ -224,7 +224,7 @@ export async function desenharWhatsappPainel(alvo, { token, aoEncerrar }) {
     // e ao lado do Salvar (antes a tela voltava ao que estava salvo e a marcação "sumia").
     const manterNaTela = (f) => {
       const definicoes = {};
-      for (const [k, g] of Object.entries(f.gatilhos)) { const t = cfg.tipos?.[g.tipo] || cfg.definicoes[k] || {}; definicoes[k] = { ...(cfg.definicoes[k] || {}), tipo: g.tipo, rotulo: g.nome || t.rotulo || 'Gatilho', descricao: t.descricao, unidade: t.unidade, min: t.min, max: t.max }; }
+      for (const [k, g] of Object.entries(f.gatilhos)) { const t = cfg.tipos?.[g.tipo] || cfg.definicoes[k] || {}; definicoes[k] = { ...(cfg.definicoes[k] || {}), tipo: g.tipo, rotulo: g.nome || t.rotulo || 'Gatilho', descricao: t.descricao, unidade: t.unidade, min: t.min, max: t.max, min_h: t.min_h, max_h: t.max_h }; }
       cfg = { ...cfg, intervalo_dias: f.intervalo_dias, envio_ligado: f.envio_ligado, email_ligado: f.email_ligado, gatilhos: f.gatilhos, definicoes };
     };
     alvo.querySelector('#wpAdd')?.addEventListener('click', () => {
