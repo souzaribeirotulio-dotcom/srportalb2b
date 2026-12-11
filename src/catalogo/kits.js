@@ -11,6 +11,7 @@
    ===================================================================== */
 import Decimal from 'decimal.js';
 import { supabaseComprador, supabaseConfigurado, LOJA } from '../api/supabase.js';
+import { nomeBate, variacoes } from './busca.js';
 
 const URL_SUPABASE = String(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '');
 /** Endereço público da foto de um kit do portal (Storage, balde portal-kits). */
@@ -67,11 +68,18 @@ export function produtoKitPortal(id) {
   return { id, codigo: k.kit_codigo, nome: k.nome, descricao: k.descricao, unidade: 'KIT', fotos: [], imagem: null, foto_url: urlFotoKit(k.foto),
     grupo: null, marca: null, unidades: [], compravel: true, disponibilidade: 'disponivel', faixa_disponibilidade: 'em_estoque', preco: null, kit_do_portal: true };
 }
-/** Kits do portal cujo nome tem todas as palavras da busca. */
+/** Kits do portal cujo nome tem todas as palavras da busca. Usa as mesmas regras da busca dos produtos
+ *  (11/12/2026): sinônimos do painel ("marmita" = "marmitex"), plural e abreviação; o pedaço de texto ou de
+ *  código digitado continua valendo. */
 export function kitsPortalDaBusca(q) {
   const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const ws = norm(q).split(/\s+/).filter(Boolean);
-  return kitsDoPortal().filter((k) => ws.length && ws.every((w) => norm(`${k.nome} ${k.kit_codigo}`).includes(w))).map((k) => k.id);
+  if (!ws.length) return [];
+  const vs = variacoes(q);
+  return kitsDoPortal().filter((k) => {
+    const texto = `${k.nome} ${k.kit_codigo}`;
+    return ws.every((w) => norm(texto).includes(w)) || vs.some((v) => nomeBate(v, texto));
+  }).map((k) => k.id);
 }
 export const kitDe = (id) => kits.get(Number(id)) || null;
 export const listaKits = () => [...kits.entries()].map(([id, k]) => ({ kit_produto_id: id, ...k }));
