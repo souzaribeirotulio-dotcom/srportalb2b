@@ -484,7 +484,7 @@ class Sim:
             corpo = json.loads(req.post_data or '{}')
             self.chamadas.append(('PONTE', corpo.get('acao'), dict(req.headers), {k: v for k, v in corpo.items() if k != 'token'}))
             if self.cenario.get('ponte') == 'fora': return route.fulfill(status=503, headers=cab, content_type='application/json', body=json.dumps({'mensagem': 'Não foi possível abrir a sessão. Tente de novo.'}))
-            if corpo.get('acao') == 'pedir_link': return route.fulfill(status=202, headers=cab, content_type='application/json', body=json.dumps({'mensagem': 'Se o cadastro permitir, o link será enviado para o e-mail cadastrado.'}))
+            if corpo.get('acao') == 'pedir_link': return route.fulfill(status=202, headers=cab, content_type='application/json', body=json.dumps({'mensagem': 'Se o cadastro permitir, o link será enviado para o e-mail cadastrado. Não chegou em 5 minutos? Confira o spam ou fale com a Souza Ribeiro pelo WhatsApp (34) 2589-5323.'}))
             doc = self.tokens.get(corpo.get('token'))
             if not doc: return route.fulfill(status=401, headers=cab, content_type='application/json', body=json.dumps({'mensagem': 'Sessão da API inválida.'}))
             cod = self.compradores[doc]['codigo']

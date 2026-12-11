@@ -9,7 +9,7 @@ OUT = 'testes/capturas'; os.makedirs(OUT, exist_ok=True)
 CHROME = os.environ.get('CHROME') or None
 TOKEN = 'exemplo_sem_validade_0000000000000000000000'   # 43 caracteres, fictício
 DOC = '12.ABC.345/01DE-35'                              # CNPJ fictício do contrato
-MSG_LINK = 'Se o cadastro permitir, o link será enviado para o e-mail cadastrado.'
+MSG_LINK = 'Se o cadastro permitir, o link será enviado para o e-mail cadastrado. Não chegou em 5 minutos? Confira o spam ou fale com a Souza Ribeiro pelo WhatsApp (34) 2589-5323.'
 def loja(troca=True): return {'dados': {'nome': 'Loja Exemplo Fictícia', 'troca_senha': troca, 'sessao_minutos': 8}, 'request_id': '0011223344556677'}
 def env(c, m, r, rid='aabbccddeeff0011'): return {'erro': {'codigo': c, 'mensagem': m, 'responsavel': r, 'campos': {}}, 'request_id': rid}
 falhas = []

@@ -2,8 +2,9 @@ import { isIP } from "node:net";
 import { createClient, type User } from "npm:@supabase/supabase-js@2.119.0";
 
 const tokenOpaco = /^[A-Za-z0-9_-]{43}$/;
+// Neutra (não diz se o documento existe). 11/12/2026: diz o que fazer se o e-mail não chegar.
 const mensagemLink =
-  "Se o cadastro permitir, o link será enviado para o e-mail cadastrado.";
+  "Se o cadastro permitir, o link será enviado para o e-mail cadastrado. Não chegou em 5 minutos? Confira o spam ou fale com a Souza Ribeiro pelo WhatsApp (34) 2589-5323.";
 const opcoesAuth = {
   autoRefreshToken: false,
   persistSession: false,
@@ -81,13 +82,17 @@ async function registrarOcorrenciaLink(
     ["sign"],
   );
   const normalizado = documento.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  const marcador = new Uint8Array(
-    await crypto.subtle.sign(
-      "HMAC",
-      chave,
-      encoder.encode(config.loja + "|" + normalizado),
+  // Uint8Array.toHex não existe no runtime das Edge Functions (TypeError em 11/12/2026): hex à mão.
+  const marcador = Array.from(
+    new Uint8Array(
+      await crypto.subtle.sign(
+        "HMAC",
+        chave,
+        encoder.encode(config.loja + "|" + normalizado),
+      ),
     ),
-  ).toHex();
+    (b) => b.toString(16).padStart(2, "0"),
+  ).join("");
 
   const admin = createClient(config.supabase.href, config.chaveAdmin, {
     auth: opcoesAuth,
