@@ -329,7 +329,8 @@ async function liberarESenha(id: string, k: Record<string, unknown>, doc: string
       const digitados = [ultimos(k.whats, 8), ultimos(k.telefone, 8)].filter((t) => t.length === 8);
       const daFicha = [ficha.telefone1, ficha.telefone2, ficha.telefone3].map((t) => ultimos(t, 8)).filter((t) => t.length === 8);
       const email = String(k.email ?? "").trim().toLowerCase();
-      const confere = digitados.some((t) => daFicha.includes(t)) || (!!email && email === String(ficha.email ?? "").trim().toLowerCase());
+      const daFichaEmails = String(ficha.email ?? "").toLowerCase().split(/[\s,;]+/).filter(Boolean);
+      const confere = digitados.some((t) => daFicha.includes(t)) || (!!email && daFichaEmails.includes(email));
       if (!confere) {
         await marcar(id, { codigo_g360: codigo, auto_status: "ja_existe", auto_obs: `${rotulo}: o WhatsApp e o e-mail digitados não são os da ficha ${codigo} no G360. Confira com o cliente e gere o link pela ficha.` });
         await registrar(pre + "contato"); return analise;
@@ -337,7 +338,7 @@ async function liberarESenha(id: string, k: Record<string, unknown>, doc: string
     }
     // Ficha sem e-mail (decisão da Souza Ribeiro em 03/12/2026): o G360 não gera o acesso sem e-mail
     // (CADASTRO_SEM_EMAIL). Grava na ficha o e-mail digitado no cadastro, só quando o campo está vazio.
-    let emailGravado = false;
+    let emailGravado = false; let emailJunto = "";
     if (!String(ficha.email ?? "").trim()) {
       const email = String(k.email ?? "").trim().toLowerCase();
       if (/^[^\s@,;]{1,64}@[^\s@,;]+\.[^\s@,;]{2,}$/.test(email) && email.length <= 200) {
@@ -354,6 +355,23 @@ async function liberarESenha(id: string, k: Record<string, unknown>, doc: string
         const f2 = await api(`operadores/clientes/${codigo}`, { token });
         const nova = (f2.corpo?.dados ?? null) as Record<string, unknown> | null;
         if (f2.status === 200 && nova) Object.assign(ficha, nova);
+      }
+    } else {
+      // Ficha já tem e-mail (decisão da Souza Ribeiro em 11/12/2026): o e-mail do cadastro do portal entra JUNTO
+      // ("antigo; novo"), sem tirar o que estava (a nota e o boleto continuam indo para o antigo). O link de senha
+      // vai para o e-mail do portal (a ponte procura ele na lista). Se o G360 recusar, segue sem travar o cadastro.
+      const email = String(k.email ?? "").trim().toLowerCase();
+      const atual = String(ficha.email ?? "").trim();
+      const lista = atual.toLowerCase().split(/[\s,;]+/).filter(Boolean);
+      const junto = `${atual}; ${email}`;
+      if (/^[^\s@,;]{1,64}@[^\s@,;]+\.[^\s@,;]{2,}$/.test(email) && !lista.includes(email) && junto.length <= 200 && ficha.pode_alterar === true) {
+        const e = await api(`operadores/clientes/${codigo}`, { method: "PUT", token, body: JSON.stringify({ versao: ficha.versao, email: junto }) });
+        if (e.status === 200) {
+          emailJunto = "ok";
+          const f2 = await api(`operadores/clientes/${codigo}`, { token });
+          const nova = (f2.corpo?.dados ?? null) as Record<string, unknown> | null;
+          if (f2.status === 200 && nova) Object.assign(ficha, nova);
+        } else { emailJunto = String(e.erro?.codigo ?? e.status); await registrar(pre + "email_junto_" + emailJunto); }
       }
     }
     if (ficha.acesso_liberado !== true) {
@@ -376,7 +394,9 @@ async function liberarESenha(id: string, k: Record<string, unknown>, doc: string
       if (!passageira(r) && !/MUITAS_TENTATIVAS/.test(r)) return { resultado: "analise" };
       return { resultado: "analise", senha: "pendente", ...(ultimoRetryAfter ? { espera_s: ultimoRetryAfter } : {}) };
     }
-    const notaEmail = emailGravado ? " A ficha estava sem e-mail: o e-mail digitado no cadastro foi gravado nela." : "";
+    const notaEmail = emailGravado ? " A ficha estava sem e-mail: o e-mail digitado no cadastro foi gravado nela."
+      : emailJunto === "ok" ? " O e-mail digitado no cadastro foi acrescentado na ficha, junto do que já estava."
+      : emailJunto ? ` O G360 não aceitou acrescentar o e-mail digitado na ficha (${emailJunto}): confira o e-mail da ficha.` : "";
     await senhaGravada(id, codigo, lote ? "Portal (pré-cadastro)" : "Portal (cliente antigo)", lote ? `Cliente ${codigo} do pré-cadastro: acesso liberado e senha criada no formulário.${notaEmail}` : `Cliente antigo ${codigo} (já tinha ficha no G360): acesso liberado e senha criada no formulário. Confira a tabela de preço dele.${notaEmail}`);
     await registrar(pre + "criado_senha");
     return { resultado: "criado", senha: "gravada" };

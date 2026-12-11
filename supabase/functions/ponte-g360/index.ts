@@ -82,6 +82,12 @@ Deno.serve(criarPonte({
   chaveAdmin: chaveSecreta(),
   reconferenciaMinutos,
   chaveOcorrencias,
+  // Usuário técnico do cadastro (mesmos segredos da cadastro-g360): completa a ficha sem e-mail no "esqueci a senha".
+  operador: (() => {
+    const usuario = Deno.env.get("G360_CADASTRO_USUARIO")?.trim() ?? "";
+    const senha = Deno.env.get("G360_CADASTRO_SENHA") ?? "";
+    return usuario && senha ? { usuario, senha } : undefined;
+  })(),
 }, {
   fetch,
   aguardar: (tarefa) => EdgeRuntime.waitUntil(tarefa),

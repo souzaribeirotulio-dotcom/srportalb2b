@@ -261,3 +261,10 @@ Pedido: uma operação do operador para revisar e gravar o pedido de um cliente 
 - A aba Ofertas do portal está pronta e usa a rota `GET integracoes/v1/empresas/{empresa}/promocoes` (contrato `openapi-integracoes-promocoes.yaml`), sempre pela função `promocoes-g360` do Supabase, com o `cliente` tirado do `GET me` do comprador logado.
 - Falta, para homologação e produção: a URL da API das integrações, o código da empresa e uma credencial com `produtos:ler` e `precos:ler`. A Souza Ribeiro cadastra direto nos segredos da função (`G360_INTEGRACOES_URL`, `G360_EMPRESA`, `G360_INTEGRACOES_CHAVE`), não por e-mail nem chat.
 - Continuam valendo as perguntas 2 a 5 de "Promoções do G360 no portal B2B (23/11)": o `produto` e o `unidade_id` da rota são os mesmos `id` e `unidades[].id` do catálogo B2B? O `cliente` é o mesmo `comprador.codigo`? A rota aceita chamadas do servidor (sem Origin) e tem limite próprio por minuto?
+
+## E-mail da ficha com mais de um endereço (11/12/2026)
+
+- **Decisão da Souza Ribeiro:** quando um cliente antigo faz o cadastro no portal e a ficha já tem e-mail, o e-mail digitado no portal entra junto, no mesmo campo: `antigo@empresa.com; novo@empresa.com` (`PUT operadores/clientes/{cliente}` com `email`). O link de senha vai para o e-mail do portal; a nota e o boleto devem continuar chegando no e-mail antigo.
+- **Pergunta 1:** o campo `email` da ficha aceita mais de um endereço separado por `;` pela API? (Já existem fichas assim, gravadas pelo Desktop.)
+- **Pergunta 2:** a NF-e e o boleto do G360 vão para todos os endereços do campo, ou só para o primeiro?
+- **Pergunta 3:** `POST acessos/links` devolve em `dados.email` o campo inteiro ("a; b")? Hoje a ponte escolhe o e-mail do cadastro do portal quando ele está na lista, senão o primeiro válido.

@@ -21,6 +21,8 @@ export interface Configuracao {
   chaveAdmin: string;
   reconferenciaMinutos: number;
   chaveOcorrencias: string;
+  /** Usuário técnico do G360 (o mesmo do cadastro), para completar a ficha sem e-mail. Opcional. */
+  operador?: { usuario: string; senha: string };
 }
 
 export interface Dependencias {
@@ -107,10 +109,58 @@ async function registrarOcorrenciaLink(
   if (error) deps.avisarFalha("ocorrencia");
 }
 
+/* E-mail do cadastro do portal (11/12/2026, decisão da Souza Ribeiro):
+   - o link de senha vai para o e-mail que o cliente digitou no cadastro do portal, quando ele está na ficha;
+   - ficha sem e-mail (CADASTRO_SEM_EMAIL): grava nela o e-mail do cadastro aprovado do portal e pede o link de novo.
+   O e-mail vem sempre do cadastro do portal (nunca do pedido), então quem pede o link não escolhe o destino. */
+const docLimpo = (v: unknown) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+type CadastroPortal = { email: string; codigo: number | null };
+async function cadastroDoPortal(config: Configuracao, deps: Dependencias, documento: string): Promise<CadastroPortal | null> {
+  const admin = createClient(config.supabase.href, config.chaveAdmin, { auth: opcoesAuth, global: { fetch: deps.fetch } });
+  const { data, error } = await admin.from("portal_cadastros").select("email, codigo_g360")
+    .eq("loja", config.loja).eq("documento", docLimpo(documento)).eq("status", "aprovado").not("email", "is", null)
+    .order("criado_em", { ascending: false }).limit(1).abortSignal(AbortSignal.timeout(8000));
+  if (error || !data?.length) return null;
+  const email = String(data[0].email ?? "").trim().toLowerCase();
+  if (!/^[^\s@,;]{1,64}@[^\s@,;]+\.[^\s@,;]{2,}$/.test(email)) return null;
+  const codigo = Number(data[0].codigo_g360);
+  return { email, codigo: Number.isSafeInteger(codigo) && codigo > 0 ? codigo : null };
+}
+
+/** Grava na ficha (só se estiver sem e-mail) o e-mail do cadastro do portal. true = gravou. */
+async function completarEmailDaFicha(config: Configuracao, deps: Dependencias, documento: string, cad: CadastroPortal): Promise<boolean> {
+  if (!config.operador || !cad.codigo) { deps.avisarFalha("completar_sem_operador"); return false; }
+  const chamar = async (caminho: string, init: RequestInit & { token?: string } = {}) => {
+    const headers: Record<string, string> = {};
+    if (init.body) headers["Content-Type"] = "application/json";
+    if (init.token) headers["Authorization"] = `Bearer ${init.token}`;
+    const r = await deps.fetch(endereco(config, caminho), { ...init, headers, redirect: "error", signal: AbortSignal.timeout(10_000) });
+    const corpo = r.status === 204 ? null : await r.json().catch(() => null);
+    return { status: r.status, dados: corpo?.dados as Record<string, unknown> | undefined };
+  };
+  const s = await chamar("operadores/sessoes", { method: "POST", body: JSON.stringify({ usuario: config.operador.usuario, senha: config.operador.senha }) });
+  const token = s.dados?.token;
+  if (s.status !== 201 || typeof token !== "string") { deps.avisarFalha("completar_login", s.status); return false; }
+  try {
+    const f = await chamar(`operadores/clientes/${cad.codigo}`, { token });
+    const ficha = f.dados;
+    if (f.status !== 200 || !ficha) { deps.avisarFalha("completar_ficha", f.status); return false; }
+    if (docLimpo(ficha.documento) !== docLimpo(documento)) { deps.avisarFalha("completar_documento"); return false; }
+    if (String(ficha.email ?? "").trim()) return false; // já tem e-mail: não mexe
+    if (ficha.pode_alterar !== true) { deps.avisarFalha("completar_bloqueada"); return false; }
+    const p = await chamar(`operadores/clientes/${cad.codigo}`, { method: "PUT", token, body: JSON.stringify({ versao: ficha.versao, email: cad.email }) });
+    if (p.status !== 200) { deps.avisarFalha("completar_gravar", p.status); return false; }
+    return true;
+  } finally {
+    await chamar("operadores/sessao", { method: "DELETE", token }).catch(() => null);
+  }
+}
+
 async function pedirLink(
   config: Configuracao,
   deps: Dependencias,
   documento: string,
+  segundaVez = false,
 ): Promise<void> {
   const resposta = await deps.fetch(endereco(config, "acessos/links"), {
     method: "POST",
@@ -131,6 +181,14 @@ async function pedirLink(
       `link_${typeof codigo === "string" && /^[A-Z][A-Z0-9_]{1,79}$/.test(codigo) ? codigo : "sem_codigo"}`,
       resposta.status,
     );
+    if (codigo === "CADASTRO_SEM_EMAIL" && !segundaVez) {
+      const cad = await cadastroDoPortal(config, deps, documento);
+      if (cad && await completarEmailDaFicha(config, deps, documento, cad)) {
+        deps.avisarFalha("completar_ok");
+        return pedirLink(config, deps, documento, true);
+      }
+      if (!cad) deps.avisarFalha("completar_sem_cadastro_portal");
+    }
     if (
       envelope?.erro?.responsavel === "fornecedor" &&
       typeof codigo === "string" && /^[A-Z][A-Z0-9_]{1,79}$/.test(codigo) &&
@@ -147,9 +205,12 @@ async function pedirLink(
   // Ficha com mais de um e-mail ("a@x.com; b@y.com", 03/12/2026): usa o primeiro e-mail válido da ficha.
   const emailBruto = typeof dados?.email === "string" ? dados.email : "";
   if (!emailBruto.trim()) throw new Error("emissao_email_vazio");
-  const email = emailBruto.split(/[\r\n,;\s]+/).find((e: string) =>
+  const validos = emailBruto.split(/[\r\n,;\s]+/).filter((e: string) =>
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)
   );
+  // Prefere o e-mail do cadastro do portal, quando ele está na ficha (11/12/2026); senão, o primeiro da ficha.
+  const doPortal = validos.length > 1 ? (await cadastroDoPortal(config, deps, documento).catch(() => null))?.email : undefined;
+  const email = (doPortal && validos.find((e: string) => e.toLowerCase() === doPortal)) || validos[0];
   if (!email) throw new Error("emissao_email_formato");
   const link = new URL(config.paginaSenha);
   link.hash = new URLSearchParams({ token: dados.token }).toString();
