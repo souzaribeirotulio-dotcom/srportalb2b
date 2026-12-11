@@ -60,7 +60,7 @@ with sync_playwright() as pw:
         checar(pg.get_attribute('#depCab .dep-ic', 'data-desenho') == 'lixo' and pg.locator('#depCab .dep-ic svg').count() == 1, 'desenho da seção')
         g = ' '.join(' '.join(cards(pg)).split())
         checar('Preto' in g and 'Infectante' in g and 'Pano' not in g and 'Detergente' not in g, f'cards da seção: {g[:300]}')
-        checar('limpeza › sacos de lixo' in pg.inner_text('#cnt').lower(), f"caminho: {pg.inner_text('#cnt')}")
+        checar(pg.locator('#cnt').is_hidden(), f"contagem aparece fora de uma busca: {pg.inner_text('#cnt')}")
         # busca dentro da seção: só o que está nela
         pass
         pg.fill('#q', 'fictício'); pg.keyboard.press('Enter'); pg.wait_for_timeout(1800)
@@ -112,7 +112,7 @@ with sync_playwright() as pw:
     ir_dep(pg, 'Limpeza')
     secao(pg, 390, sid); pg.wait_for_timeout(1500)
     g = ' '.join(' '.join(cards(pg)).split())
-    checar('Saco' in g and 'Pano' not in g and 'Entre para ver' in pg.inner_text('#cnt') + g, f'visitante na seção: {g[:200]}')
+    checar('Saco' in g and 'Pano' not in g and 'Entre para ver' in g, f'visitante na seção: {g[:200]}')
     # logo no topo volta para a página inicial (sem departamento, seção nem busca)
     pg.fill('#q', 'pano'); pg.click('header .logo'); pg.wait_for_timeout(1200)
     checar(pg.evaluate('location.pathname') == '/' and pg.locator('#depCab').is_hidden() and pg.input_value('#q') == '', f"logo não voltou ao início: {pg.evaluate('location.pathname')}")

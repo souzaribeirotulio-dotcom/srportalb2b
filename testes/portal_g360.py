@@ -75,7 +75,7 @@ with sync_playwright() as pw:
     n.pg.wait_for_selector('#grid .card.publico')
     checar('Entre para ver os preços' in n.tc('#grid') and 'R$' not in n.tc('#grid'), 'vitrine sem preço')
     checar(all('authorization' not in h for _, h in sim.vitrine_chamadas), 'vitrine sem Bearer')
-    checar(not n.pg.locator('#tot').count() and re.match(r'Mostrando \d+ de \d+ produtos · entre para ver os preços', n.tc('#cnt')), f"visitante: Mostrando N de M: {n.tc('#cnt')}")
+    checar(not n.pg.locator('#tot').count() and n.pg.locator('#cnt').is_hidden(), f"visitante sem busca: a contagem não aparece: {n.tc('#cnt')}")
     n.pg.fill('#q', 'P-110'); n.pg.wait_for_function("document.getElementById('cnt').textContent.startsWith('Mostrando 1 de 1 resultado')")
     n.pg.click('#grid .card.publico .lockp'); n.pg.wait_for_selector('#mLogin.open'); n.pg.click('#lgX')
     n.fechar()

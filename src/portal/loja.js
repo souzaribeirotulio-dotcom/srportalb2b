@@ -883,7 +883,9 @@ async function desenharCatalogoPublico(grid, pag) {
     const r = await resultadoPublico(filtros);
     if (meu !== buscaN || sessao.ativa) return;
     if (r.aviso?.grupo) irParaDepartamentoDaBusca(r.aviso.para);
-    $('cnt').innerHTML = htmlAviso(r.aviso) + mostrando((filtros.pagina - 1) * POR_PAGINA + r.itens.length, r.total, r.aviso?.corrigida || filtros.q) + ' · entre para ver os preços';
+    // "Mostrando X de Y" só numa busca (11/12/2026): navegando pela vitrine ou por departamento, a linha some.
+    $('cnt').innerHTML = filtros.q ? htmlAviso(r.aviso) + mostrando((filtros.pagina - 1) * POR_PAGINA + r.itens.length, r.total, r.aviso?.corrigida || filtros.q) + ' · entre para ver os preços' : '';
+    $('cnt').hidden = !filtros.q;
     grid.innerHTML = r.itens.length ? r.itens.map(htmlCartaoPublico).join('')
       : `<div class="empty">${filtros.q ? `Nada encontrado para “${esc(filtros.q)}”. Tente outra palavra ou o código do produto.` : 'Nenhum produto nesta seleção.'}</div>`;
     ligarTrocaFotos(grid);
@@ -1051,7 +1053,7 @@ async function desenharOfertas() {
   pag.innerHTML = '';
   const meu = ++buscaN;
   grid.classList.remove('buscando');
-  $('cnt').innerHTML = '<span class="of-tit">Ofertas</span>';
+  $('cnt').innerHTML = '<span class="of-tit">Ofertas</span>'; $('cnt').hidden = false;
   if (!sessao.ativa) {
     produtosDaTela = new Map();
     grid.innerHTML = '<div class="empty">As ofertas são do seu cadastro: cada cliente vê as dele.<br><button type="button" class="btn pri" id="ofEntrar" style="margin-top:14px">Entre para ver as ofertas</button></div>';
@@ -1176,9 +1178,11 @@ export async function desenharCatalogo() {
     const dados = r.itens;
     if (!filtros.q && !filtros.grupo && !filtros.marca && classificacoes && classificacoes.total === null) { classificacoes.total = ''; }
     const vistos = (filtros.pagina - 1) * POR_PAGINA + dados.length;
+    // "Mostrando X de Y" só numa busca (11/12/2026): navegando pela vitrine ou por departamento, a linha some.
     $('cnt').innerHTML = filtros.q
       ? htmlAviso(r.aviso) + mostrando(vistos, r.total, r.aviso?.corrigida || filtros.q) + (r.semEstoque ? ` · ${r.semEstoque} sem estoque no fim da lista` : '')
-      : (dados.length ? mostrando(vistos, await totalNoPortal()) : '');
+      : '';
+    $('cnt').hidden = !filtros.q;
     produtosDaTela = new Map(dados.map((p) => [Number(p.id), p]));
     avisarProdutosNaTela?.();
     const lista = idsCarregados();
