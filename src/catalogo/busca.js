@@ -68,6 +68,18 @@ export function variacoes(consulta) {
   return [...out].slice(0, 6);
 }
 
+/** A busca com cada palavra trocada pelos sinônimos de palavra do painel ("marmita" → "marmitex"), para mandar
+ *  também à busca do G360, que só acha a palavra igual. Sem isso, produto que não tem nome no portal (como os kits
+ *  cadastrados no G360) não aparecia pelo sinônimo (11/12/2026). */
+export function variacoesSinonimo(consulta) {
+  const ws = normalizar(consulta).split(' ').filter(Boolean);
+  const out = new Set();
+  ws.forEach((w, i) => {
+    for (const s of EXTRA.get(singular(w)) || []) if (s.length >= 4) out.add([...ws.slice(0, i), s, ...ws.slice(i + 1)].join(' '));
+  });
+  return [...out].slice(0, 4);
+}
+
 /**
  * Medidas escritas de jeitos diferentes viram uma forma só, colada no número:
  * "5 litros", "5 lt", "5lts", "5L", "5 l" → "5l"; "500 ml" → "500ml"; "1 kg", "1 quilo" → "1kg";

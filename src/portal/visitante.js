@@ -7,7 +7,7 @@
    ===================================================================== */
 import { listarVitrine, listarMarcasVitrine, urlVitrine } from '../api/g360.js';
 import { carregarExibicao, apresentar, codigosDaCategoria, codigosDoFiltro, pesoCurva, oculto, categorias as categoriasPortal, codigosAtivosPublicos, esquecerAtivosPublicos, caminhoDoFiltro, departamentoPrincipal, codigosDaInicial } from '../catalogo/exibicao.js';
-import { buscarLocal, variacoes, corrigirBusca, nomeBate, variacoesMedida } from '../catalogo/busca.js';
+import { buscarLocal, variacoes, corrigirBusca, nomeBate, variacoesMedida, variacoesSinonimo } from '../catalogo/busca.js';
 import { esc } from './comum.js';
 
 const POR_PAGINA = 24;
@@ -145,6 +145,6 @@ export function htmlCartaoPublico(p) {
 /** Termos alternativos para a busca do G360 (basta um bater): a busca, os sinônimos de frase e a medida escrita
     de outros jeitos ("5 litros" → "5l", "5lt"...). null = só a busca digitada. Máximo de 10, como no contrato. */
 function termosG360(q, vs) {
-  const t = [...new Set([q, ...vs.slice(1), ...variacoesMedida(q)].map((x) => x.trim().slice(0, 80)).filter(Boolean))].slice(0, 10);
+  const t = [...new Set([q, ...vs.slice(1), ...variacoesSinonimo(q), ...variacoesMedida(q)].map((x) => x.trim().slice(0, 80)).filter(Boolean))].slice(0, 10);
   return t.length > 1 ? t : null;
 }

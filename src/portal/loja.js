@@ -11,7 +11,7 @@ import { registrarBusca, registrarAcesso, limparEventosSessao } from '../estado/
 import { desenho } from './desenhos.js';
 import { carregarExibicao, categorias as categoriasPortal, codigosDaCategoria, codigosDoFiltro, secoesDe, caminhoDoFiltro, secaoPorId, codigosDaSecao, filtroDoEndereco, enderecoDoFiltro, apresentar, pesoCurva, compararPorTipo, oculto, soEstoque, abaixoDoMinimo, estoqueMinimoAtual, codigosAtivosPublicos, departamentoPrincipal, codigosDaInicial } from '../catalogo/exibicao.js';
 
-import { buscarLocal, temEstoque, variacoes, corrigirBusca, nomeBate, variacoesMedida } from '../catalogo/busca.js';
+import { buscarLocal, temEstoque, variacoes, corrigirBusca, nomeBate, variacoesMedida, variacoesSinonimo } from '../catalogo/busca.js';
 import { listarProdutos, buscarProdutos, listarMarcas, produtosPorIds, listarVitrine } from '../api/g360.js';
 import { listarPromocoes } from '../api/promocoes.js';
 import { lerOfertasGuardadas, gravarOfertasGuardadas } from '../estado/ofertas-nuvem.js';
@@ -1540,6 +1540,6 @@ export function fecharTudo() {
 /** Termos alternativos para a busca do G360 (basta um bater): a busca, os sinônimos de frase e a medida escrita
     de outros jeitos ("5 litros" → "5l", "5lt"...). null = só a busca digitada. Máximo de 10, como no contrato. */
 function termosG360(q, vs) {
-  const t = [...new Set([q, ...vs.slice(1), ...variacoesMedida(q)].map((x) => x.trim().slice(0, 80)).filter(Boolean))].slice(0, 10);
+  const t = [...new Set([q, ...vs.slice(1), ...variacoesSinonimo(q), ...variacoesMedida(q)].map((x) => x.trim().slice(0, 80)).filter(Boolean))].slice(0, 10);
   return t.length > 1 ? t : null;
 }
