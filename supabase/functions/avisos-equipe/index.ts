@@ -14,7 +14,7 @@
 
    E-mail pelo Resend (segredos EMAIL_ENDPOINT, EMAIL_CHAVE, os mesmos da ponte). Remetente: AVISOS_REMETENTE
    ou "Portal B2B <avisos@domínio do REMARKETING_REMETENTE>". O e-mail não leva senha, token nem pagamento.
-   Endereços completos não vão para log.
+   Endereços completos não vão para log. O e-mail da equipe leva o WhatsApp e o e-mail do cliente (pedido de 12/12/2026).
    ===================================================================== */
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 
@@ -52,6 +52,16 @@ const doc = (v: unknown) => {
   if (d.length === 11) return `***.${d.slice(3, 6)}.${d.slice(6, 9)}-**`; // CPF: só o meio
   return "";
 };
+
+/** WhatsApp/telefone do Brasil para mostrar e para o link wa.me (12/12/2026). */
+const fone = (v: unknown) => {
+  let d = String(v ?? "").replace(/\D/g, "");
+  if (d.startsWith("55") && d.length >= 12) d = d.slice(2);
+  if (d.length !== 10 && d.length !== 11) return null;
+  const txt = d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return { txt, link: `https://wa.me/55${d}` };
+};
+const botaoWhats = (f: { txt: string; link: string } | null) => f ? `<p style="margin:16px 0 0"><a href="${esc(f.link)}" style="background:#25d366;color:#fff;text-decoration:none;font-weight:700;padding:10px 18px;border-radius:10px;display:inline-block">💬 Chamar no WhatsApp ${esc(f.txt)}</a></p>` : "";
 
 type Dest = { email: string; cadastro: boolean; pedido: boolean };
 async function lerDestinatarios(): Promise<Dest[]> {
@@ -111,7 +121,7 @@ async function evento(tipo: string, id: string) {
     if (!/^[0-9a-f-]{36}$/.test(id)) return "id inválido";
     // O cadastro automático leva alguns segundos (ficha no G360, acesso, senha). O aviso espera ele terminar
     // (até 60 s) para não dizer "pendente" de quem já foi aprovado sozinho (12/12/2026).
-    const ler = () => admin.from("portal_cadastros").select("id, razao_social, fantasia, documento, responsavel, cidade, uf, segmento, origem, status, criado_por, vendedor, criado_em, auto_status, auto_obs, codigo_g360").eq("loja", LOJA).eq("id", id).maybeSingle();
+    const ler = () => admin.from("portal_cadastros").select("id, razao_social, fantasia, documento, responsavel, cidade, uf, segmento, origem, status, criado_por, vendedor, criado_em, auto_status, auto_obs, codigo_g360, whats, telefone, email").eq("loja", LOJA).eq("id", id).maybeSingle();
     let { data: c, error } = await ler();
     if (error) throw error;
     if (!c) return "cadastro não encontrado";
@@ -133,9 +143,11 @@ async function evento(tipo: string, id: string) {
     const { html, txt } = moldura(`🆕 Novo cadastro: ${empresa}`, [
       ["Empresa", texto(c.razao_social, 160)], ["Nome fantasia", c.fantasia && c.fantasia !== c.razao_social ? texto(c.fantasia, 120) : ""],
       ["CNPJ/CPF", doc(c.documento)], ["Responsável", texto(c.responsavel, 80)], ["Cidade", [texto(c.cidade, 60), texto(c.uf, 2)].filter(Boolean).join(" - ")],
+      ["WhatsApp", fone(c.whats)?.txt ?? texto(c.whats, 30)], ["Telefone", fone(c.telefone) && fone(c.telefone)?.txt !== fone(c.whats)?.txt ? fone(c.telefone)!.txt : ""],
+      ["E-mail", emailValido(c.email) ?? ""],
       ["Segmento", texto(c.segmento, 60)], ["Como conheceu", texto(c.origem, 60)], ["Situação", situ],
       ["Feito por", c.criado_por && c.criado_por !== "portal" ? (c.criado_por === "equipe" ? "A equipe, pelo painel" : texto(c.criado_por, 60)) : "O próprio cliente, pelo portal"], ["Quando", quando(c.criado_em)],
-    ], "", c.status === "pendente" ? "Aprovar no painel" : "Abrir o painel");
+    ], botaoWhats(fone(c.whats) ?? fone(c.telefone)), c.status === "pendente" ? "Aprovar no painel" : "Abrir o painel");
     const r = await mandarParaTodos(dest, `🆕 Novo cadastro no portal: ${empresa}`, html, txt);
     if (r.falhas.length) await admin.from("portal_avisos_log").update({ modo: r.ok ? "enviado" : "erro", detalhe: `${r.ok} ok, ${r.falhas.length} com erro: ${r.falhas[0]}`.slice(0, 300) }).eq("loja", LOJA).eq("tipo", "cadastro").eq("ref", ref);
     return `cadastro: ${r.ok} enviado(s)`;
@@ -152,10 +164,10 @@ async function evento(tipo: string, id: string) {
     const { count: doCliente } = cod ? await admin.from("portal_avisos_log").select("id", { count: "exact", head: true }).eq("loja", LOJA).eq("comprador_codigo", cod).gte("criado_em", umaHora) : { count: 0 };
     if ((naHora ?? 0) >= MAX_POR_HORA || (doCliente ?? 0) >= MAX_POR_CLIENTE_HORA) { await anotar("pedido", ref, cod, "limite", "Limite de avisos por hora."); return "limite"; }
     if (!(await anotar("pedido", ref, cod, "enviado", `Para ${dest.length} pessoa(s).`))) return "já avisado";
-    let cliente = ""; let cidade = "";
+    let cliente = ""; let cidade = ""; let whats: ReturnType<typeof fone> = null; let email = "";
     if (cod) {
-      const { data: c } = await admin.from("portal_cadastros").select("razao_social, fantasia, cidade, uf").eq("loja", LOJA).eq("codigo_g360", cod).order("criado_em", { ascending: false }).limit(1).maybeSingle();
-      if (c) { cliente = texto(c.fantasia || c.razao_social, 120); cidade = [texto(c.cidade, 60), texto(c.uf, 2)].filter(Boolean).join(" - "); }
+      const { data: c } = await admin.from("portal_cadastros").select("razao_social, fantasia, cidade, uf, whats, telefone, email").eq("loja", LOJA).eq("codigo_g360", cod).order("criado_em", { ascending: false }).limit(1).maybeSingle();
+      if (c) { cliente = texto(c.fantasia || c.razao_social, 120); cidade = [texto(c.cidade, 60), texto(c.uf, 2)].filter(Boolean).join(" - "); whats = fone(c.whats) ?? fone(c.telefone); email = emailValido(c.email) ?? ""; }
       if (!cliente) { const { data: a } = await admin.from("portal_acessos").select("nome").eq("loja", LOJA).eq("comprador_codigo", cod).maybeSingle(); cliente = texto(a?.nome, 120); }
     }
     cliente = cliente || (cod ? `Cliente ${cod}` : "Cliente");
@@ -163,9 +175,9 @@ async function evento(tipo: string, id: string) {
     const lista = itens.slice(0, 15).map((i) => `<tr><td style="padding:5px 10px 5px 0;border-top:1px solid #eef1ed">${esc(texto(String(i.quantidade ?? ""), 12).replace(".", ","))}</td><td style="padding:5px 10px 5px 0;border-top:1px solid #eef1ed">${esc(texto(i.nome, 120))}</td><td style="padding:5px 0;border-top:1px solid #eef1ed;text-align:right;white-space:nowrap">${Number.isFinite(Number(i.total)) ? esc(brl(i.total)) : ""}</td></tr>`).join("");
     const extra = itens.length ? `<h3 style="margin:18px 0 6px;font-size:15px">Itens (${itens.length})</h3><table role="presentation" style="width:100%;border-collapse:collapse;font-size:13px">${lista}</table>${itens.length > 15 ? `<p style="font-size:12px;color:#6b7a72">e mais ${itens.length - 15} item(ns) no painel.</p>` : ""}` : "";
     const { html, txt } = moldura(`🛒 Novo pedido: ${cliente}`, [
-      ["Cliente", cliente], ["Código no G360", cod ? String(cod) : ""], ["Cidade", cidade], ["Pedido", e.pedido_numero ? `nº ${texto(e.pedido_numero, 20)}` : ""],
+      ["Cliente", cliente], ["Código no G360", cod ? String(cod) : ""], ["Cidade", cidade], ["WhatsApp", whats?.txt ?? ""], ["E-mail", email], ["Pedido", e.pedido_numero ? `nº ${texto(e.pedido_numero, 20)}` : ""],
       ["Valor", e.valor != null ? brl(e.valor) : ""], ["Feito pelo", `${texto(e.aparelho, 20) || "portal"}${e.app ? " (app instalado)" : ""}`], ["Quando", quando(e.criado_em)],
-    ], extra);
+    ], botaoWhats(whats) + extra);
     const r = await mandarParaTodos(dest, `🛒 Novo pedido no portal: ${cliente}${e.valor != null ? ` · ${brl(e.valor)}` : ""}`, html, txt);
     if (r.falhas.length) await admin.from("portal_avisos_log").update({ modo: r.ok ? "enviado" : "erro", detalhe: `${r.ok} ok, ${r.falhas.length} com erro: ${r.falhas[0]}`.slice(0, 300) }).eq("loja", LOJA).eq("tipo", "pedido").eq("ref", ref);
     return `pedido: ${r.ok} enviado(s)`;
