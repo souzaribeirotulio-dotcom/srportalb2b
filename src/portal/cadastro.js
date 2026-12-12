@@ -290,6 +290,8 @@ export function abrirCadastro(ctx, { jaCliente = false } = {}) {
     if (jaCadastrado) return;
     const d = so(doc.value);
     if (d.length !== 14 || /[A-Za-z]/.test(doc.value)) { $('kDocSt').textContent = ''; if (!$('kResumo').hidden) mostrarCampos(); return; }
+    // Outra digitação terminou enquanto esta esperava: com o dígito errado, não busca na Receita.
+    if (!digitosConferem(d)) return;
     if (d === ultimaConsulta) return; ultimaConsulta = d;
     $('kDocSt').innerHTML = '<span class="kbusca">Buscando os dados na Receita…</span>';
     const dados = await consultarCnpj(d);
