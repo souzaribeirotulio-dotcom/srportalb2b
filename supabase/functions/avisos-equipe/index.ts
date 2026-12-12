@@ -116,9 +116,12 @@ async function evento(tipo: string, id: string) {
     if (error) throw error;
     if (!c) return "cadastro não encontrado";
     const ate = Date.now() + 60_000;
-    while (c && c.status === "pendente" && !c.criado_por && (!c.auto_status || c.auto_status === "processando") && Date.now() < ate) {
+    while (c && c.status === "pendente" && c.criado_por !== "equipe" && (!c.auto_status || c.auto_status === "processando") && Date.now() < ate) {
       await new Promise((r) => setTimeout(r, 3000));
-      const n = await ler(); if (n.error || !n.data) break; c = n.data;
+      const n = await ler(); if (n.error) break;
+      // Apagado no meio do caminho: CNPJ/CPF inválido (a tela pediu para corrigir). Não avisa a equipe.
+      if (!n.data) return "cadastro apagado (documento inválido)";
+      c = n.data;
     }
     const ref = `cad:${c.id}`;
     if (!dest.length) { await anotar("cadastro", ref, null, "sem_destinatario", "Ninguém marcado para receber."); return "sem destinatário"; }
@@ -131,7 +134,7 @@ async function evento(tipo: string, id: string) {
       ["Empresa", texto(c.razao_social, 160)], ["Nome fantasia", c.fantasia && c.fantasia !== c.razao_social ? texto(c.fantasia, 120) : ""],
       ["CNPJ/CPF", doc(c.documento)], ["Responsável", texto(c.responsavel, 80)], ["Cidade", [texto(c.cidade, 60), texto(c.uf, 2)].filter(Boolean).join(" - ")],
       ["Segmento", texto(c.segmento, 60)], ["Como conheceu", texto(c.origem, 60)], ["Situação", situ],
-      ["Feito por", c.criado_por ? texto(c.criado_por, 60) : "O próprio cliente, pelo portal"], ["Quando", quando(c.criado_em)],
+      ["Feito por", c.criado_por && c.criado_por !== "portal" ? (c.criado_por === "equipe" ? "A equipe, pelo painel" : texto(c.criado_por, 60)) : "O próprio cliente, pelo portal"], ["Quando", quando(c.criado_em)],
     ], "", c.status === "pendente" ? "Aprovar no painel" : "Abrir o painel");
     const r = await mandarParaTodos(dest, `🆕 Novo cadastro no portal: ${empresa}`, html, txt);
     if (r.falhas.length) await admin.from("portal_avisos_log").update({ modo: r.ok ? "enviado" : "erro", detalhe: `${r.ok} ok, ${r.falhas.length} com erro: ${r.falhas[0]}`.slice(0, 300) }).eq("loja", LOJA).eq("tipo", "cadastro").eq("ref", ref);

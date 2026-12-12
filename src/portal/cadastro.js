@@ -110,6 +110,25 @@ export async function consultarCnpj(d) {
   return r;
 }
 
+/** Os 2 dígitos finais do CPF ou do CNPJ batem com os outros? CNPJ com letras (formato novo): cada caractere vale
+ *  o código dele menos 48, como na regra da Receita. */
+export function digitosConferem(doc) {
+  const c = String(doc || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (/^(\d)\1+$/.test(c)) return false;
+  if (/^\d{11}$/.test(c)) {
+    const n = [...c].map(Number);
+    const dv = (k) => { const s = n.slice(0, k).reduce((a, x, i) => a + x * (k + 1 - i), 0) % 11; return s < 2 ? 0 : 11 - s; };
+    return dv(9) === n[9] && dv(10) === n[10];
+  }
+  if (/^[A-Z0-9]{12}\d{2}$/.test(c)) {
+    const v = [...c].map((ch) => ch.charCodeAt(0) - 48);
+    const dv = (k) => { const p = k === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+      const s = p.reduce((a, w, i) => a + w * v[i], 0) % 11; return s < 2 ? 0 : 11 - s; };
+    return dv(12) === v[12] && dv(13) === v[13];
+  }
+  return false;
+}
+
 /** Situação do documento no portal: 'pendente', 'aprovado', 'recusado' ou null (sem cadastro). Falha → null. */
 async function situacaoNoPortal(doc) {
   try {
@@ -326,6 +345,8 @@ export function abrirCadastro(ctx, { jaCliente = false } = {}) {
     { // CPF: 11 números. CNPJ: 14 caracteres (pode ter letras). Outro tamanho é número incompleto ou a mais (04/12/2026).
       const d = v('kDoc').replace(/[^A-Za-z0-9]/g, '');
       if (!/^\d{11}$/.test(d) && !/^[A-Za-z0-9]{14}$/.test(d)) erros.kDoc = 'Confira o número: o CPF tem 11 números e o CNPJ tem 14.';
+      // Dígito verificador (12/12/2026): número digitado errado avisa aqui, na hora, sem ir ao G360.
+      else if (!digitosConferem(d)) erros.kDoc = `Este ${d.length === 11 ? 'CPF' : 'CNPJ'} não existe: algum número foi digitado errado. Confira no cartão ${d.length === 11 ? 'do CPF' : 'do CNPJ'} ou na nota fiscal.`;
     }
     if (v('kRazao').length < 2) erros.kRazao = pf ? 'Digite o seu nome completo.' : 'Digite a razão social.';
     if (!v('kSeg')) erros.kSeg = 'Escolha o ramo do negócio (ou “Outro”).';
