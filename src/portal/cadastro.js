@@ -271,6 +271,20 @@ export function abrirCadastro(ctx, { jaCliente = false } = {}) {
     const pos = doc.selectionStart === doc.value.length; doc.value = mascaraDoc(doc.value); if (pos) doc.setSelectionRange(doc.value.length, doc.value.length);
     $('kDocErr').textContent = ''; doc.removeAttribute('aria-invalid');
     ajustarTipo();
+    // CPF/CNPJ completo com o dígito errado (12/12/2026): avisa na hora e trava o resto do formulário,
+    // para ninguém preencher tudo com o número errado. Corrigiu o número, destrava.
+    {
+      const c = doc.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      const completo = c.length === 14 || (c.length === 11 && /^\d+$/.test(c));
+      if (completo && !digitosConferem(c)) {
+        jaConsultado = ''; jaCadastrado = null; ultimaConsulta = '';
+        $('kJa').hidden = true; $('kDocSt').textContent = '';
+        travarFormulario(true); $('kEnviar').disabled = true;
+        $('kDocErr').textContent = `Este ${c.length === 11 ? 'CPF' : 'CNPJ'} não existe: algum número foi digitado errado. Confira no cartão ${c.length === 11 ? 'do CPF' : 'do CNPJ'} ou na nota fiscal.`;
+        doc.setAttribute('aria-invalid', 'true');
+        return;
+      }
+    }
     await conferirJaCadastrado();
     // Já tem cadastro no portal: não busca a Receita nem desce para a próxima etapa.
     if (jaCadastrado) return;
