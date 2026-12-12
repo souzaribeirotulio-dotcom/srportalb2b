@@ -109,15 +109,24 @@ async function evento(tipo: string, id: string) {
 
   if (tipo === "cadastro") {
     if (!/^[0-9a-f-]{36}$/.test(id)) return "id inválido";
-    const { data: c, error } = await admin.from("portal_cadastros").select("id, razao_social, fantasia, documento, responsavel, cidade, uf, segmento, origem, status, criado_por, vendedor, criado_em").eq("loja", LOJA).eq("id", id).maybeSingle();
+    // O cadastro automático leva alguns segundos (ficha no G360, acesso, senha). O aviso espera ele terminar
+    // (até 60 s) para não dizer "pendente" de quem já foi aprovado sozinho (12/12/2026).
+    const ler = () => admin.from("portal_cadastros").select("id, razao_social, fantasia, documento, responsavel, cidade, uf, segmento, origem, status, criado_por, vendedor, criado_em, auto_status, auto_obs, codigo_g360").eq("loja", LOJA).eq("id", id).maybeSingle();
+    let { data: c, error } = await ler();
     if (error) throw error;
     if (!c) return "cadastro não encontrado";
+    const ate = Date.now() + 60_000;
+    while (c && c.status === "pendente" && !c.criado_por && (!c.auto_status || c.auto_status === "processando") && Date.now() < ate) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const n = await ler(); if (n.error || !n.data) break; c = n.data;
+    }
     const ref = `cad:${c.id}`;
     if (!dest.length) { await anotar("cadastro", ref, null, "sem_destinatario", "Ninguém marcado para receber."); return "sem destinatário"; }
     if ((naHora ?? 0) >= MAX_POR_HORA) { await anotar("cadastro", ref, null, "limite", "Limite de avisos por hora."); return "limite"; }
     if (!(await anotar("cadastro", ref, null, "enviado", `Para ${dest.length} pessoa(s).`))) return "já avisado";
     const empresa = texto(c.fantasia || c.razao_social, 120) || "Empresa sem nome";
-    const situ = c.status === "aprovado" ? "Aprovado" : c.status === "pendente" ? "Pendente: precisa aprovar no painel" : texto(c.status, 30);
+    const situ = c.status === "aprovado" ? (c.auto_status === "criado" ? `Aprovado automaticamente: já pode comprar${c.codigo_g360 ? ` (ficha ${c.codigo_g360} no G360)` : ""}` : "Aprovado")
+      : c.status === "pendente" ? `Pendente: precisa aprovar no painel${c.auto_obs ? `. ${texto(c.auto_obs, 220)}` : ""}` : texto(c.status, 30);
     const { html, txt } = moldura(`🆕 Novo cadastro: ${empresa}`, [
       ["Empresa", texto(c.razao_social, 160)], ["Nome fantasia", c.fantasia && c.fantasia !== c.razao_social ? texto(c.fantasia, 120) : ""],
       ["CNPJ/CPF", doc(c.documento)], ["Responsável", texto(c.responsavel, 80)], ["Cidade", [texto(c.cidade, 60), texto(c.uf, 2)].filter(Boolean).join(" - ")],
@@ -199,7 +208,11 @@ Deno.serve(async (req) => {
     try {
       const b = JSON.parse((await req.text()).slice(0, 2000));
       if (b?.loja !== LOJA) return Response.json({ dados: "outra loja" });
-      return Response.json({ dados: await evento(String(b?.tipo ?? ""), String(b?.id ?? "")) });
+      // Responde na hora e termina por trás (o cadastro pode levar até 60 s para ficar pronto).
+      const tarefa = evento(String(b?.tipo ?? ""), String(b?.id ?? "")).catch((e) => console.warn("avisos-equipe evento", String((e as Error)?.message ?? "").slice(0, 120)));
+      const rt = (globalThis as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } }).EdgeRuntime;
+      if (rt?.waitUntil) { rt.waitUntil(tarefa); return Response.json({ dados: "recebido" }, { status: 202 }); }
+      return Response.json({ dados: await tarefa });
     } catch (e) {
       console.warn("avisos-equipe evento", String((e as Error)?.message ?? "").slice(0, 120));
       return Response.json({ mensagem: "Falhou." }, { status: 500 });
